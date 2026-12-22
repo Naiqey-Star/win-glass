@@ -1,3 +1,49 @@
+# WinGlass v2.0.0 — live glass engine / 实时玻璃引擎
+
+**Windows 11 x64 · .NET Framework 4.8**
+
+Portable build: `WinGlass-v2.0.0-x64.exe` (standalone). The exact build is available in [the v2 artifact directory](v2/releases/) and is also intended as a release asset.
+
+SHA-256: `963b3250de281e0aa9c0cc67c99418b827088f54e3fa1b57214e28334c6bfa1f`
+
+## 新版内容 / What's new
+
+- A separate DirectComposition engine constructs a live view of the windows below the selected target and applies Gaussian blur to that lower scene. Gaussian radius and background transmission are independent.
+- Ordinary windows are detected automatically, with event notifications, a bounded readiness retry, and a fallback discovery interval of at most 100 ms. The first content frame must exist before safe sampling and attachment; an instantaneous effect before that frame is not guaranteed.
+- Faster background calibration uses bulk pixel sampling and a confident coarse flat-color path, with detailed fallback for uncertain or textured scenes.
+- Foreground matte and recognized image regions attempt to retain readable content and artwork. Image clipping, feathering and soft-shadow controls remain configurable.
+- F1 / tray pause restores the original native layered-window state; restoration failures remain pending rather than reviving the overlay. Fullscreen windows are excluded.
+- The original Python implementation remains intact and can be used as a fallback. v2 does not yet recreate all v1.x focus/hover/cascade rules, customizable shortcuts, or languages.
+
+## 实测 / Verification
+
+Tests used disposable, synthetic WinForms fixtures on a visible Windows 11 desktop. The normal production tray utility was not launched by the test harness.
+
+| Check | Observed result |
+| --- | --- |
+| Event discovery / readiness tests | 15 passed, 0 failed |
+| Median show-to-attach, simulated 350 ms polling | 422 ms (465 / 391 / 422) |
+| Median show-to-attach, event-driven | 107 ms (102 / 107 / 109), ~75% lower |
+| Calibration / DComp scene | 45–58 ms / 10–13 ms in the recorded trials |
+| Visual/restoration assertions | 35 passed, 2 inherited foreground-color assertions failed |
+| Live lower-scene pixel proof | Green (27,205,42) changed to red (225,27,37) while blue (27,57,225) stayed unchanged |
+| Maximum nearby edge difference, radius 0 → 14 | 339 → 13 |
+| 45% background transmission and original native restoration | Passed |
+
+The two strict foreground-color failures also existed in Auto 07 and Auto 10. The background is demonstrably live and Gaussian blur acts on the lower scene; pixel-perfect foreground color recovery across all apps remains unverified. No user screenshots, session logs, or private data are included.
+
+## Migration and limits / 迁移与限制
+
+Windows 11 x64 only for this build. The engine depends on an undocumented DWM shared-thumbnail entry point and may be affected by Windows updates. Protected/inaccessible windows and special overlays may be skipped. F1 is the current v2 global shortcut when available, and the tray provides an alternative. Prior v1.x installations and old Auto instances must be exited before starting v2; do not run two opacity managers at once. Force-killing or an OS crash may leave affected windows altered, whereas normal pause/exit attempts verified restoration.
+
+新版并非 v1.x 全功能平替：焦点/悬停/层叠透明度规则、可自定义热键及多语言界面仍由旧 Python 引擎提供。Windows 11 版本变化、受保护窗口或应用自绘前景可能导致不兼容。先完全退出旧版，再试用新版本；优先使用 F1 或托盘菜单正常退出，不要强制结束进程。
+
+See the [v2 guide](docs/win-glass-v2.md) for controls, migration, and build instructions. The existing all-rights-reserved license policy is unchanged.
+
+---
+
+# Historical v1.x release notes / 历史版本发行说明
+
 # v1.7.0 — 托盘菜单：右键绑全局快捷键 / 13 种界面语言 / Win11 圆角
 
 > **一句话**：右键托盘菜单里任意一项就能**录一个全局快捷键**（按下即绑、自动保存）；

@@ -1,3 +1,19 @@
+# WinGlass v2.0.0 · Windows 11 live glass / Windows 11 实时玻璃效果
+
+**[Download / 下载最新版](v2/releases/)** · **[Releases / 发行记录](https://github.com/Naiqey-Star/win-glass/releases)** · **[v2 user and build guide / 使用与构建说明](docs/win-glass-v2.md)**
+
+v2.0.0 introduces a separate C# / DirectComposition engine for the live scene behind ordinary application windows. Background transparency and Gaussian blur have independent controls. It retains the desktop tray workflow with a global F1 pause/resume shortcut when available.
+
+v2.0.0 引入独立的 C# / DirectComposition 引擎，对普通应用窗口下方的实时场景合成玻璃效果，背景透出比例、高斯模糊强度可独立调节，并沿用系统托盘与可用时的全局 F1 暂停/恢复操作。
+
+> **Compatibility / 兼容性:** Windows 11 x64 + .NET Framework 4.8. v2 is the new experimental compositor engine, not a drop-in replacement for every v1.x option. It uses an undocumented DWM shared-thumbnail entry point; Windows updates, protected/elevated windows, and app-specific foreground recognition may limit results. Exit the v1.x utility or previous Auto build completely before starting v2. The original Python engine and its installation/build instructions are preserved below for rollback; the old and new engines should not run together.
+>
+> v2 是实验性新引擎，并非完整继承 v1.x 的每个功能。它依赖未公开的 DWM 共享缩略图接口；Windows 更新、受保护/高权限窗口和应用自身的绘制方式可能限制效果。启动 v2 前请完全退出 v1.x 或旧 Auto 版本。原 Python 实现及使用说明仍保留在下方，便于回退；新旧引擎不应同时运行。
+
+## Legacy v1.x documentation / 旧版 v1.x 说明
+
+The following reference is for the preserved Python engine and older installers, not the new compositor build. / 以下是原 Python 引擎及旧安装包说明，并非新版合成引擎的功能表。
+
 <a id="top"></a>
 
 > **📑 目录 · Contents** — 点击快速跳转 / click to jump
