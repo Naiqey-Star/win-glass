@@ -74,7 +74,7 @@ When focus changes, opacity transitions smoothly within **500ms (adjustable)** �
 
 ## Download & Install
 
-Download `win_glass_setup_v1.7.1.exe` from the [**Releases page**](../../releases/latest) and double-click.
+Download `win_glass_setup_v1.7.1.exe` from the [**Releases page**](https://github.com/Naiqey-Star/win-glass/releases/tag/v1.7.1) and double-click.
 
 | Item | Notes |
 | --- | --- |
@@ -649,7 +649,7 @@ This means the code is publicly visible, but by default grants **no** rights to 
 
 ## 下载安装
 
-从 [**Releases 页面**](../../releases/latest) 下载 `win_glass_setup_v1.7.1.exe`，双击即可。
+从 [**Releases 页面**](https://github.com/Naiqey-Star/win-glass/releases/tag/v1.7.1) 下载 `win_glass_setup_v1.7.1.exe`，双击即可。
 
 | 项目 | 说明 |
 | --- | --- |
