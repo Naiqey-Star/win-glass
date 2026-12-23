@@ -1,10 +1,14 @@
-# WinGlass v2.0.0 · Windows 11 live glass / Windows 11 实时玻璃效果
+# WinGlass v2.0.1 · Windows 11 live glass / Windows 11 实时玻璃效果
 
-**[Download / 下载最新版](v2/releases/)** · **[Releases / 发行记录](https://github.com/Naiqey-Star/win-glass/releases)** · **[v2 user and build guide / 使用与构建说明](docs/win-glass-v2.md)**
+**[Download / 下载最新版](https://github.com/Naiqey-Star/win-glass/raw/main/v2/releases/WinGlass-v2.0.1-x64.exe)** · **[Releases / 发行记录](https://github.com/Naiqey-Star/win-glass/releases)** · **[v2 user and build guide / 使用与构建说明](docs/win-glass-v2.md)**
 
-v2.0.0 introduces a separate C# / DirectComposition engine for the live scene behind ordinary application windows. Background transparency and Gaussian blur have independent controls. It retains the desktop tray workflow with a global F1 pause/resume shortcut when available.
+WinGlass uses a separate C# / DirectComposition engine for the live scene behind ordinary application windows. Background transparency and Gaussian blur have independent controls. It retains the desktop tray workflow with a global F1 pause/resume shortcut when available.
 
-v2.0.0 引入独立的 C# / DirectComposition 引擎，对普通应用窗口下方的实时场景合成玻璃效果，背景透出比例、高斯模糊强度可独立调节，并沿用系统托盘与可用时的全局 F1 暂停/恢复操作。
+WinGlass 使用独立的 C# / DirectComposition 引擎，对普通应用窗口下方的实时场景合成玻璃效果，背景透出比例、高斯模糊强度可独立调节，并沿用系统托盘与可用时的全局 F1 暂停/恢复操作。
+
+**2.0.1** · Text and icon protection remains available. Images and album covers no longer receive separate protection.
+
+保留文字和图标保护，移除图片和封面自动识别。图片中接近底色的部分可能透出背景。
 
 > **Compatibility / 兼容性:** Windows 11 x64 + .NET Framework 4.8. v2 is the new experimental compositor engine, not a drop-in replacement for every v1.x option. It uses an undocumented DWM shared-thumbnail entry point; Windows updates, protected/elevated windows, and app-specific foreground recognition may limit results. Exit the v1.x utility or previous Auto build completely before starting v2. The original Python engine and its installation/build instructions are preserved below for rollback; the old and new engines should not run together.
 >

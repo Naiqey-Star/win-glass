@@ -5,10 +5,9 @@
 // Lower managed applications use their original alpha in the live backdrop.
 // csc /platform:x64 /target:winexe /optimize+ /codepage:65001 GlassAuto.cs
 // The live lower scene and foreground are independent visual groups.
-// A local foreground matte preserves contrast and image copies use 1px-inset clips.
+// A local foreground matte preserves contrast for text and icons.
 // The DWM shared-thumbnail entry point (#147) is undocumented. Keep this experimental build separate.
 using System;
-using UI=System.Windows.Automation;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
@@ -17,9 +16,12 @@ using System.Diagnostics;
 using Microsoft.Win32;
 using System.Threading;
 
+[assembly: System.Reflection.AssemblyVersion("2.0.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.1.0")]
+
 sealed class Settings {
     public int Radius=8, Alpha=45, Tolerance=4, Feather=93, Shade=18, Mode=0;
-    public bool Protect=true, Recognize=true;
+    public bool Protect=true;
 }
 
 class Glass : Form {
@@ -88,7 +90,6 @@ class Glass : Form {
         if(hook!=Z){UnhookWinEvent(hook);hook=Z;}
         foreach(var layer in layers)layer.Free();
         layers.Clear();hasWE=false;
-        RemoveCopies();InvalidateControls();
         FreeForeground();Drop(ref root);Drop(ref blur);
         Drop(ref output);Drop(ref d3);Drop(ref device);
         last=Rectangle.Empty;lastRadius=-1;
@@ -123,12 +124,12 @@ class Glass : Form {
     static bool Cloaked(IntPtr w){int v;return Attr(w,14,out v,4)==0&&v!=0;}
     static bool ProtectedWindow(IntPtr w){uint value;return GetWindowDisplayAffinity(w,out value)&&value!=0;}
     sealed class Surface{
-        public IntPtr hwnd,visual,token,clip;
+        public IntPtr hwnd,visual,token;
         public Rectangle bounds;
         public byte opacity;
         public bool wallpaper;
         public uint pid;
-        public void Free(){Unreg(ref token);Drop(ref clip);Drop(ref visual);}
+        public void Free(){Unreg(ref token);Drop(ref visual);}
     }
     readonly List<Surface> layers=new List<Surface>();
     long nextScan;
@@ -231,8 +232,6 @@ class Glass : Form {
                 dirty|=SyncLayers();
                 nextScan=clock.ElapsedMilliseconds+125;
             }
-            if(move&&last.Size!=b.Size){InvalidateControls();copyDirty=true;}
-            ScheduleControls(b);dirty|=SyncCopies(b);
             if(move&&shown&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
             if(dirty)Commit();
             last=b;lastRadius=radius;
@@ -280,7 +279,7 @@ class Glass : Form {
         Matrix(filled,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,6, 0,0,0,-4.2f);
         edgeCurve=Effect(32);edgeMask=Effect(26);In(edgeMask,0,edgeCurve);
         Matrix(edgeMask,0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,0, 0,0,0,0);
-        // Preserve opaque artwork up to its edge. Restrict support to foreground pixels
+        // Preserve opaque foreground detail up to its edge. Restrict support to foreground pixels
         // so blurred mask values cannot paint the old background into counters.
         rim=Effect(26);In(rim,0,density);
         Matrix(rim,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,4.8f, 0,0,0,-1.53f);
@@ -335,453 +334,11 @@ class Glass : Form {
         Matrix(shadow,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,cfg.Shade/100f, 0,0,0,0);
     }
 
-    // UIA is a hint. Some applications expose an entire page as one document.
-    // Never wait on a provider on the window thread. Only request geometry and type.
-    struct Pic{public Rectangle R;public float TL,TR,BL,BR;}
-    readonly List<Pic> detected=new List<Pic>();
-    readonly List<Surface> copies=new List<Surface>();
-    readonly List<Pic> drawn=new List<Pic>();
-    bool pending;
-    int generation;
-    long nextInspect,started;
-    Size copySize;
-    Point copyOffset;
-    bool copyDirty=true;
-    static bool NearPixel(int a,int b,int tol){
-        return Math.Abs((a>>16&255)-(b>>16&255))<=tol&&Math.Abs((a>>8&255)-(b>>8&255))<=tol&&Math.Abs((a&255)-(b&255))<=tol;
-    }
-    static float CornerRadius(int[] pixels,int stride,int ox,int oy,int w,int ht,int corner,int bg){
-        int s=Math.Min(w,ht)/2;
-        if(s<8)return 0;
-        int x0=(corner==1||corner==3)?w-s:0;
-        int y0=(corner==2||corner==3)?ht-s:0;
-        int sx=(corner==1||corner==3)?x0+s-1:x0;
-        int sy=(corner==2||corner==3)?y0+s-1:y0;
-        int start=pixels[(oy+sy)*stride+ox+sx];
-        if(!NearPixel(start,bg,24))return 0;
-        // A true rounded boundary moves inward similarly along both adjacent edges.
-        // A coincidentally background-colored patch in artwork is not sufficient.
-        int rx=0,ry=0,dirX=(corner==1||corner==3)?-1:1,dirY=(corner==2||corner==3)?-1:1;
-        while(rx<s&&NearPixel(pixels[(oy+sy)*stride+ox+sx+rx*dirX],bg,24))rx++;
-        while(ry<s&&NearPixel(pixels[(oy+sy+ry*dirY)*stride+ox+sx],bg,24))ry++;
-        if(Math.Min(rx,ry)<3||Math.Max(rx,ry)>Math.Min(rx,ry)*1.65+3)return 0;
-        bool[] seen=new bool[s*s];
-        int[] q=new int[s*s];
-        int head=0,tail=0,count=0;
-        seen[(sy-y0)*s+(sx-x0)]=true;
-        q[tail++]=(sy-y0)*s+(sx-x0);
-        while(head<tail){
-            int cur=q[head++];int lx=cur%s,ly=cur/s;
-            int px=x0+lx,py=y0+ly;
-            if(!NearPixel(pixels[(oy+py)*stride+ox+px],bg,24))continue;
-            count++;
-            if(lx>0){int ni=cur-1;if(!seen[ni]){seen[ni]=true;q[tail++]=ni;}}
-            if(lx<s-1){int ni=cur+1;if(!seen[ni]){seen[ni]=true;q[tail++]=ni;}}
-            if(ly>0){int ni=cur-s;if(!seen[ni]){seen[ni]=true;q[tail++]=ni;}}
-            if(ly<s-1){int ni=cur+s;if(!seen[ni]){seen[ni]=true;q[tail++]=ni;}}
-        }
-        if(count<4)return 0;
-        float r=(float)Math.Sqrt(count/0.214602);
-        // Compare the filled wedge against the radius implied by edge runs. A
-        // large patch of identical artwork/background fails this geometric test.
-        float edge=(rx+ry)/2f;
-        if(r>edge*1.7f+3||r<edge*.48f-2)return 0;
-        return Math.Min(Math.Max(r,edge),s);
-    }
-    static float[] DetectRadii(IntPtr h,Rectangle frameBounds,Rectangle rel){
-        var res=new float[4];
-        int w=rel.Width,ht=rel.Height;
-        if(w<12||ht<12)return null;
-        var screen=new Rectangle(frameBounds.X+rel.X,frameBounds.Y+rel.Y,w,ht);
-        var vs=SystemInformation.VirtualScreen;
-        if(screen.Width<=0||screen.Height<=0||screen.Left<vs.Left||screen.Top<vs.Top||screen.Right>vs.Right||screen.Bottom>vs.Bottom)return null;
-        for(int iy=0;iy<2;iy++)for(int ix=0;ix<2;ix++){
-            var p=new Point(ix==0?screen.Left+4:screen.Right-4,iy==0?screen.Top+4:screen.Bottom-4);
-            if(GetAncestor(WindowFromPoint(p),2)!=h)return null;
-        }
-        if(GetAncestor(WindowFromPoint(new Point(screen.X+w/2,screen.Y+ht/2)),2)!=h)return null;
-        int m=4;
-        var area=new Rectangle(screen.Left-m,screen.Top-m,w+2*m,ht+2*m);
-        if(area.Left<vs.Left||area.Top<vs.Top||area.Right>vs.Right||area.Bottom>vs.Bottom)return null;
-        try{
-            using(var bmp=new Bitmap(area.Width,area.Height)){
-                using(var g=Graphics.FromImage(bmp))g.CopyFromScreen(area.Location,Point.Empty,area.Size);
-                var pixels=Pixels(bmp);
-                Point[] rp={new Point(m-3,m-3),new Point(m+w+2,m-3),new Point(m-3,m+ht+2),new Point(m+w+2,m+ht+2)};
-                for(int k=0;k<4;k++){
-                    var sp=new Point(area.X+rp[k].X,area.Y+rp[k].Y);
-                    if(GetAncestor(WindowFromPoint(sp),2)!=h)return null;
-                    int bg=pixels[rp[k].Y*area.Width+rp[k].X];
-                    res[k]=CornerRadius(pixels,area.Width,m,m,w,ht,k,bg);
-                }
-            }
-        }catch{return null;}
-        return res;
-    }
-    static Pic? MakePic(IntPtr h,Rectangle frameBounds,Rectangle rel,Pic[] prior){
-        // Re-evaluate real geometry on the current page; identical sizes may be
-        // different shapes. If pixels are occluded, reuse only an exact prior.
-        float[] rad=DetectRadii(h,frameBounds,rel);
-        if(rad!=null)return new Pic{R=rel,TL=rad[0],TR=rad[1],BL=rad[2],BR=rad[3]};
-        if(prior!=null)foreach(var p in prior)if(p.R==rel)return p;
-        return null;
-    }
-    static List<Pic> MakePics(IntPtr h,Rectangle frameBounds,List<Rectangle> raw,Pic[] prior){
-        var list=new List<Pic>();
-        if(raw!=null)foreach(var r in raw){var p=MakePic(h,frameBounds,r,prior);if(p.HasValue)list.Add(p.Value);}
-        return list;
-    }
-    static List<Pic> ReadControls(IntPtr h,Rectangle frameBounds,Pic[] prior){
-        // Only protect real picture/cover controls. Buttons, panels and other
-        // interactive UI are already handled by the foreground mask; copying
-        // their whole bounding box preserves the old background as dark bars.
-        // Small UIA "Image" icons are UI glyphs too, not artwork.
-        // Do not infer artwork from square Pane geometry: it often describes an
-        // unrelated application background and produces dark rectangular bars.
-        var result=new List<Pic>();
-        var rootEl=UI.AutomationElement.FromHandle(h);
-        if(rootEl==null)return result;
-        UI.Condition filter=new UI.PropertyCondition(UI.AutomationElement.ControlTypeProperty,UI.ControlType.Image);
-        var req=new UI.CacheRequest();
-        req.Add(UI.AutomationElement.BoundingRectangleProperty);
-        req.Add(UI.AutomationElement.ControlTypeProperty);
-        req.Add(UI.AutomationElement.IsOffscreenProperty);
-        req.AutomationElementMode=UI.AutomationElementMode.None;
-        using(req.Activate()){
-            var all=rootEl.FindAll(UI.TreeScope.Descendants,filter);
-            for(int i=0;i<all.Count&&result.Count<24;i++){
-                var c=all[i].Cached;
-                if(c.IsOffscreen)continue;
-                var r=c.BoundingRectangle;
-                if(r.IsEmpty||r.Width<24||r.Height<22)continue;
-                if(c.ControlType!=UI.ControlType.Image||r.Width<40||r.Height<40)continue;
-                var a=Rectangle.Intersect(frameBounds,Rectangle.FromLTRB((int)Math.Round(r.Left),(int)Math.Round(r.Top),(int)Math.Round(r.Right),(int)Math.Round(r.Bottom)));
-                if(a.Width<20||a.Height<18||(double)a.Width*a.Height>frameBounds.Width*frameBounds.Height*.68)continue;
-                a.Offset(-frameBounds.Left,-frameBounds.Top);
-                bool dup=false;
-                for(int j=0;j<result.Count;j++)if(result[j].R==a){dup=true;break;}
-                if(!dup){var pic=MakePic(h,frameBounds,a,prior);if(pic.HasValue)result.Add(pic.Value);}
-            }
-        }
-        return result;
-    }
-
-    bool playerActive,occluded;
-    // Estimate a list lattice from paired vertical edges and repeating top/bottom lines.
-    // Sample visible pixels in memory. Never read through a window covering the player.
-    static int Contrast(int p,int q){
-        return Math.Min(210,Math.Abs((p&255)-(q&255))+Math.Abs((p>>8&255)-(q>>8&255))+Math.Abs((p>>16&255)-(q>>16&255)));
-    }
     static int[] Pixels(Bitmap bmp){
         var d=bmp.LockBits(new Rectangle(Point.Empty,bmp.Size),System.Drawing.Imaging.ImageLockMode.ReadOnly,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         try{int[] v=new int[bmp.Width*bmp.Height];Marshal.Copy(d.Scan0,v,0,v.Length);return v;}
         finally{bmp.UnlockBits(d);}
     }
-    static List<Rectangle> Covers(Bitmap bmp,Point offset){
-        var output=new List<Rectangle>();
-        int w=bmp.Width,h=bmp.Height;
-        if(w<160||h<180)return output;
-        int[] data=Pixels(bmp),vertical=new int[w],active=new int[h];
-        for(int y=1;y<h;y+=3){
-            int row=y*w;
-            for(int x=2;x<w-2;x++)vertical[x]+=Math.Min(95,Contrast(data[row+x-1],data[row+x]));
-        }
-        int best=0,left=0,side=0;
-        for(int x=3;x<w-105;x++){
-            for(int s=27;s<=Math.Min(78,w-x-62);s++){
-                int score=Math.Min(vertical[x],vertical[x+s])*2+Math.Max(vertical[x],vertical[x+s])/3;
-                if(score>best){best=score;left=x;side=s;}
-            }
-        }
-        if(best<h*5||side==0)return output;
-        int[] across=new int[h];
-        for(int y=1;y<h;y++){
-            int start=y*w+left;
-            for(int x=4;x<side-4;x++)across[y]+=Contrast(data[start+x],data[start+x-w]);
-            across[y]/=side-8;
-            for(int x=side+5;x<Math.Min(side+96,w-left);x++)active[y]+=Math.Min(95,Contrast(data[start+x-1],data[start+x]));
-        }
-        int phase=0,pitch=0,quality=0;
-        for(int step=side+Math.Max(8,side/3);step<=side*2;step++){
-            for(int off=0;off<step;off++){
-                int sum=0,n=0;
-                for(int y=off;y+side<h;y+=step){
-                    sum+=Math.Min(140,across[y])+Math.Min(140,across[y+side]);n++;
-                }
-                if(n<3)continue;
-                int score=sum*100/(n+2);
-                if(score>quality){phase=off;pitch=step;quality=score;}
-            }
-        }
-        if(quality<2500||pitch==0)return output;
-        // Old protected rectangles can be strong edges. Validate against an independent
-        // signal: the repeated blank gaps between lines in the adjacent title column.
-        int reference=phase;double highest=-1;
-        var energy=new int[pitch];
-        for(int y=0;y<h;y++)energy[y%pitch]+=Math.Min(2600,active[y]);
-        for(int off=0;off<pitch;off++){
-            int support=0,penalty=0;
-            for(int i=0;i<pitch;i++){
-                int v=energy[(off+i)%pitch];
-                if(i>=side || i==0)penalty+=v;
-                else if(i<side*0.44||i>side*.55)support+=v;
-            }
-            double merit=support-penalty*3;
-            if(merit>highest){highest=merit;reference=off;}
-        }
-        if(highest<=0)return output;
-        int top=-1;
-        for(int u=-3;u<=3;u++){
-            int at=(reference+pitch+u)%pitch,v=0;
-            for(int j=at;j+side<h;j+=pitch)v+=across[j]+across[j+side];
-            if(v>top){top=v;phase=at;}
-        }
-        int first=-1,last=-1,valid=0;
-        for(int y=phase;y+side<h;y+=pitch){
-            int edges=0,text=0;
-            for(int j=y+3;j<y+side-3;j++){
-                int p=j*w+left;
-                edges+=Math.Min(110,Contrast(data[p],data[p-1]))+Math.Min(110,Contrast(data[p+side-1],data[p+side]));
-                text+=active[j];
-            }
-            if(edges>side*26 && text>side*330 &&
-               (across[y]+across[y+side]>36||edges>side*90)){
-                if(first<0)first=y;
-                last=y;valid++;
-            }
-        }
-        // Only extend a detected list into a partial row if the paired sides are visible.
-        int header=Math.Max(0,5*side-offset.Y+1),footer=h+offset.Y-(int)Math.Round(2.34*side);
-        footer=Math.Min(h,footer);
-        if(valid>=3)for(int y=first-pitch;y<=last+pitch&&output.Count<32;y+=pitch){
-            int y0=Math.Max(y,header),y1=Math.Min(y+side,footer);
-            if(y1-y0<5)continue;
-            if(y<first||y>last||y0!=y||y1!=y+side){
-                int good=0;
-                for(int j=y0;j<y1;j++){
-                    int p=j*w+left;
-                    if(Contrast(data[p-1],data[p])>19&&Contrast(data[p+side-1],data[p+side])>19)good++;
-                }
-                if(good*3<y1-y0)continue;
-            }
-            output.Add(new Rectangle(left+offset.X,y0+offset.Y,side,y1-y0));
-        }
-        return output;
-    }
-
-    // A grid has multiple square cells that share top and bottom edges.
-    // Check all four sides, then require a matching neighbor to avoid capturing
-    // arbitrary marks in artwork or the controls around the player.
-    static List<Rectangle> Grid(Bitmap img,Point offset){
-        int w=img.Width,h=img.Height;
-        int[] data=Pixels(img),columns=new int[w],rows=new int[h];
-        var hits=new List<Rectangle>();var result=new List<Rectangle>();
-        for(int y=2;y<h-1;y+=2){
-            for(int x=2;x<w-1;x++){
-                int p=y*w+x;
-                if(Contrast(data[p],data[p-1])>42)columns[x]++;
-            }
-        }
-        for(int y=2;y<h-1;y++)for(int x=2;x<w-1;x+=3){
-            int p=y*w+x;if(Contrast(data[p],data[p-w])>42)rows[y]++;
-        }
-        var xs=new List<int>();var ys=new List<int>();
-        for(int x=3;x<w-2;x++)if(columns[x]>=17&&columns[x]>columns[x-1]&&columns[x]>=columns[x+1])xs.Add(x);
-        for(int y=3;y<h-2;y++)if(rows[y]>=30&&rows[y]>rows[y-1]&&rows[y]>=rows[y+1])ys.Add(y);
-        xs.Sort((a,b)=>columns[b].CompareTo(columns[a]));ys.Sort((a,b)=>rows[b].CompareTo(rows[a]));
-        if(xs.Count>64)xs.RemoveRange(64,xs.Count-64);
-        if(ys.Count>46)ys.RemoveRange(46,ys.Count-46);
-        foreach(int top in ys)foreach(int bottom in ys){
-            int size=bottom-top;
-            if(size<64||size>350)continue;
-            foreach(int x in xs){
-                if(x+size>=w-2)continue;
-                int right=x+size;
-                if(columns[right]<size/6)continue;
-                int l=0,r=0,t=0,b=0,n=0;
-                for(int i=7;i<size-7;i+=4){
-                    int a=(top+i)*w+x,c=top*w+x+i,d=bottom*w+x+i;
-                    if(Contrast(data[a],data[a-1])>32)l++;
-                    if(Contrast(data[a+size],data[a+size-1])>32)r++;
-                    if(Contrast(data[c],data[c-w])>32)t++;
-                    if(Contrast(data[d],data[d-w])>32)b++;
-                    n++;
-                }
-                if(Math.Min(Math.Min(l,r),Math.Min(t,b))*2<n||(l+r+t+b)<n*2.85)continue;
-                hits.Add(new Rectangle(x+offset.X,top+offset.Y,size,size));
-                if(hits.Count>=128)goto FilterHits;
-            }
-        }
-        FilterHits:
-        hits.Sort((a,b)=>b.Width.CompareTo(a.Width));
-        foreach(var a in hits){
-            if(!hits.Exists(b=>b.Top==a.Top&&b.Width==a.Width&&Math.Abs(a.Left-b.Left)>=a.Width))continue;
-            if(result.Exists(b=>b.IntersectsWith(a)))continue;
-            result.Add(a);if(result.Count>=20)break;
-        }
-        return result;
-    }
-    static List<Rectangle> PlayerRegions(IntPtr h,Rectangle bounds){
-        if(ProtectedWindow(h)||!IsWindowVisible(h)||IsIconic(h)||ClassOf(h)!="OrpheusBrowserHost")return null;
-        var scan=Rectangle.Intersect(SystemInformation.VirtualScreen,new Rectangle(bounds.Left+Math.Min(135,bounds.Width/8),bounds.Top+70,Math.Min(590,bounds.Width*2/3),Math.Max(0,bounds.Height-140)));
-        if(scan.Width<160||scan.Height<180)return null;
-        int missed=0;
-        for(int y=scan.Top+15;y<scan.Bottom;y+=80)for(int x=scan.Left+16;x<scan.Right;x+=90)
-            if(GetAncestor(WindowFromPoint(new Point(x,y)),2)!=h)missed++;
-        if(missed>0)return null;
-        using(var img=new Bitmap(scan.Width,scan.Height)){
-            using(var g=Graphics.FromImage(img))g.CopyFromScreen(scan.Location,Point.Empty,scan.Size);
-            var list=Covers(img,new Point(scan.X-bounds.X,scan.Y-bounds.Y));
-            if(list.Count>=3)return list;
-        }
-        scan=Rectangle.Intersect(SystemInformation.VirtualScreen,new Rectangle(bounds.X+120,bounds.Y+64,Math.Max(0,bounds.Width-132),Math.Max(0,bounds.Height-142)));
-        if(scan.Width<200||scan.Height<100||GetForegroundWindow()!=h)return new List<Rectangle>();
-        for(int y=scan.Top+15;y<scan.Bottom;y+=80)for(int x=scan.Left+16;x<scan.Right;x+=90)
-            if(GetAncestor(WindowFromPoint(new Point(x,y)),2)!=h)return null;
-        using(var img=new Bitmap(scan.Width,scan.Height)){
-            using(var g=Graphics.FromImage(img))g.CopyFromScreen(scan.Location,Point.Empty,scan.Size);
-            return Grid(img,new Point(scan.X-bounds.X,scan.Y-bounds.Y));
-        }
-    }
-
-    void ScheduleControls(Rectangle bounds){
-        if(stopping||!cfg.Recognize||!cfg.Protect)return;
-        bool player=playerActive;
-        long now=clock.ElapsedMilliseconds;
-        // Keep the last valid clips while a slow provider finishes, with at most one
-        // outstanding request per worker. Do not permanently disable recognition.
-        if(pending)return;
-        if(now<nextInspect)return;
-        IntPtr h=target;int seq=generation;
-        Pic[] prior=detected.ToArray();
-        pending=true;started=now;
-        System.Threading.ThreadPool.QueueUserWorkItem(_=>{
-            List<Pic> matches=null;
-            try{
-                if(player){
-                    var raw=PlayerRegions(h,bounds);
-                    if(raw!=null)matches=MakePics(h,bounds,raw,prior);
-                }else matches=ReadControls(h,bounds,prior);
-            }catch(Exception){}
-            try{
-                BeginInvoke((Action)(()=>{
-                    pending=false;
-                    if(stopping||generation!=seq||h!=target||!Same())return;
-                    if(player)occluded=matches==null;
-                    if(matches==null||clock.ElapsedMilliseconds-started>2100){
-                        nextInspect=clock.ElapsedMilliseconds+(player?250:1800);return;
-                    }
-                    if(last!=bounds){nextInspect=0;return;}
-                    nextInspect=clock.ElapsedMilliseconds+(player?(matches.Count==0?190:64):matches.Count==0?2500:650);
-                    detected.Clear();detected.AddRange(matches);copyDirty=true;
-                }));
-            }catch(InvalidOperationException){}
-        });
-    }
-    void InvalidateControls(){
-        generation++;nextInspect=0;detected.Clear();copyDirty=true;
-    }
-    void RemoveCopies(){
-        foreach(var c in copies){
-            if(stack!=Z)try{Call<WithPtr>(stack,17)(stack,c.visual);}catch{}
-            c.Free();
-        }
-        copies.Clear();drawn.Clear();
-    }
-    static void SetClipRect(IntPtr clip,float l,float t,float r,float b){
-        Check(Call<WithFloat>(clip,4)(clip,l),"Clip left");
-        Check(Call<WithFloat>(clip,6)(clip,t),"Clip top");
-        Check(Call<WithFloat>(clip,8)(clip,r),"Clip right");
-        Check(Call<WithFloat>(clip,10)(clip,b),"Clip bottom");
-    }
-    static void SetClipRadii(IntPtr clip,float tl,float tr,float bl,float br){
-        Check(Call<WithFloat>(clip,12)(clip,tl),"Clip TLX");
-        Check(Call<WithFloat>(clip,14)(clip,tl),"Clip TLY");
-        Check(Call<WithFloat>(clip,16)(clip,tr),"Clip TRX");
-        Check(Call<WithFloat>(clip,18)(clip,tr),"Clip TRY");
-        Check(Call<WithFloat>(clip,20)(clip,bl),"Clip BLX");
-        Check(Call<WithFloat>(clip,22)(clip,bl),"Clip BLY");
-        Check(Call<WithFloat>(clip,24)(clip,br),"Clip BRX");
-        Check(Call<WithFloat>(clip,26)(clip,br),"Clip BRY");
-    }
-    void ApplyPicClip(Surface item,Pic pic,Rectangle b,int dx,int dy){
-        var r=Rectangle.Intersect(new Rectangle(Point.Empty,b.Size),pic.R);
-        float inset=(r.Width>2&&r.Height>2)?1f:0f;
-        // Corners cut by the frame are straight crop boundaries, not original rounded corners.
-        bool l=r.Left==pic.R.Left,t=r.Top==pic.R.Top,rr=r.Right==pic.R.Right,bb=r.Bottom==pic.R.Bottom;
-        SetClipRect(item.clip,r.Left+(l?inset:0)-dx,r.Top+(t?inset:0)-dy,r.Right-(rr?inset:0)-dx,r.Bottom-(bb?inset:0)-dy);
-        SetClipRadii(item.clip,l&&t?Math.Max(0f,pic.TL-inset):0f,rr&&t?Math.Max(0f,pic.TR-inset):0f,
-            l&&bb?Math.Max(0f,pic.BL-inset):0f,rr&&bb?Math.Max(0f,pic.BR-inset):0f);
-        Check(Call<WithPtr>(item.visual,13)(item.visual,item.clip),"图片边界");
-    }
-    bool SyncCopies(Rectangle b){
-        Rect wr;if(!GetWindowRect(target,out wr))return false;
-        var offset=new Point(wr.l-b.X,wr.t-b.Y);
-        if(!copyDirty&&copySize==frame&&copyOffset==offset)return false;
-        var regions=new List<Pic>();
-        if(cfg.Protect&&cfg.Recognize){
-            foreach(var p in detected){
-                var rr=Rectangle.Intersect(new Rectangle(Point.Empty,b.Size),p.R);
-                if(rr.Width>=1&&rr.Height>=1)regions.Add(p);
-            }
-        }
-        bool same=copySize==frame&&copyOffset==offset&&regions.Count==drawn.Count;
-        for(int i=0;same&&i<regions.Count;i++)
-            if(regions[i].R!=drawn[i].R||regions[i].TL!=drawn[i].TL||regions[i].TR!=drawn[i].TR||regions[i].BL!=drawn[i].BL||regions[i].BR!=drawn[i].BR)same=false;
-        copyDirty=false;
-        if(same)return false;
-        int x=offset.X,y=offset.Y;
-        copyOffset=offset;
-        if(copySize==frame&&copies.Count==regions.Count){
-            for(int i=0;i<regions.Count;i++){Place(copies[i].visual,x,y);ApplyPicClip(copies[i],regions[i],b,x,y);}
-            drawn.Clear();drawn.AddRange(regions);return true;
-        }
-        RemoveCopies();copySize=frame;
-        foreach(var pic in regions){
-            var full=new Rect{r=frame.Width,b=frame.Height};
-            var props=new Thumb{flags=31|0x4000000,dest=full,src=full,alpha=255,visible=1};
-            var item=new Surface();
-            Check(MakeWindow(Handle,target,0,ref props,device,out item.visual,out item.token),"图片保护");
-            copies.Add(item);
-            Place(item.visual,x,y);
-            Check(Call<Create>(device,22)(device,out item.clip),"圆角裁剪");
-            ApplyPicClip(item,pic,b,x,y);
-            Check(Call<Add>(stack,16)(stack,item.visual,1,container),"图片层");
-        }
-        drawn.Clear();drawn.AddRange(regions);return true;
-    }
-    sealed class Picker:Form{
-        Point anchor;bool drag;
-        internal Rectangle Selection;
-        internal Picker(Rectangle bounds){
-            FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
-            Bounds=bounds;TopMost=true;ShowInTaskbar=false;
-            Cursor=Cursors.Cross;BackColor=Color.Black;Opacity=.38;
-            DoubleBuffered=true;KeyPreview=true;
-        }
-        protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Escape)DialogResult=DialogResult.Cancel;}
-        protected override void OnMouseDown(MouseEventArgs e){
-            if(e.Button!=MouseButtons.Left){DialogResult=DialogResult.Cancel;return;}
-            anchor=e.Location;drag=true;Capture=true;
-        }
-        protected override void OnMouseMove(MouseEventArgs e){
-            if(!drag)return;
-            Selection=Rectangle.Intersect(ClientRectangle,Rectangle.FromLTRB(Math.Min(anchor.X,e.X),Math.Min(anchor.Y,e.Y),Math.Max(anchor.X,e.X),Math.Max(anchor.Y,e.Y)));
-            Invalidate();
-        }
-        protected override void OnMouseUp(MouseEventArgs e){
-            if(!drag)return;
-            OnMouseMove(e);drag=false;Capture=false;
-            DialogResult=Selection.Width>3&&Selection.Height>3?DialogResult.OK:DialogResult.Cancel;
-        }
-        protected override void OnPaint(PaintEventArgs e){
-            if(drag){
-                e.Graphics.FillRectangle(Brushes.Teal,Selection);
-                using(var pen=new Pen(Color.White,2))e.Graphics.DrawRectangle(pen,Selection);
-            }else TextRenderer.DrawText(e.Graphics,"拖框保留原图    ·    Esc 取消",SystemFonts.MessageBoxFont,new Point(14,14),Color.White,Color.Black);
-        }
-    }
-
     Size frame;
     void UpdateImage(Rectangle b){
         Rect wr;
@@ -868,7 +425,7 @@ class Glass : Form {
             else Check(Call<WithPtr>(stack,17)(stack,container),"Unprotect");
             attachedCopy=cfg.Protect;
         }
-        copyDirty=true;SyncCopies(last);Commit();
+        Commit();
     }
     void Calibrate(){
         // Sample while the target still shows its real pixels, before changing native opacity.
@@ -967,7 +524,6 @@ class Glass : Form {
         origKey=k;origAlpha=a;origFlags=f;
         ownerThread=GetWindowThreadProcessId(h,out owner);if(ownerThread==0)return false;
         target=h;stopping=false;
-        playerActive=ClassOf(h)=="OrpheusBrowserHost";occluded=false;
         Watch();
 #if WIN_GLASS_TEST
         var timing=Stopwatch.StartNew();
@@ -1028,10 +584,8 @@ class Glass : Form {
         if(stopping||!Same())return;
         ConfigureMode(false);
     }
-    internal void RefreshRecognition(){if(!stopping)InvalidateControls();}
     internal void ReloadMode(){
         if(stopping||!Same())return;
-        InvalidateControls();
         ConfigureMode(false);
     }
 
@@ -1271,7 +825,7 @@ sealed class Host {
         var ink=Color.FromArgb(34,45,61);
         var muted=Color.FromArgb(76,93,111);
         var teal=Color.FromArgb(0,100,97);
-        panel=new Form{Text="WinGlass   /   Auto",ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
+        panel=new Form{Text="WinGlass 2.0.1   /   Auto",ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
             Font=new Font("Microsoft YaHei UI",10),BackColor=Color.FromArgb(247,249,252),FormBorderStyle=FormBorderStyle.FixedSingle,MaximizeBox=false};
         panel.SuspendLayout();
         panel.AutoScaleDimensions=new SizeF(96,96);panel.AutoScaleMode=AutoScaleMode.Dpi;
@@ -1296,8 +850,7 @@ sealed class Host {
         }
         var sigma=controls[0];var alpha=controls[1];var threshold=controls[2];
         var check=new CheckBox{Checked=cfg.Protect,Text="保护文字和图标",ForeColor=ink,Left=24,Top=420,Width=196,Height=30,Cursor=Cursors.Hand};
-        var pictures=new CheckBox{Checked=cfg.Recognize,Text="自动识别图片和封面",ForeColor=ink,Left=230,Top=420,Width=181,Height=30,Cursor=Cursors.Hand};
-        panel.Controls.Add(check);panel.Controls.Add(pictures);
+        panel.Controls.Add(check);
         var note=Caption(panel,"实时下层场景与前景保护独立合成；纹理界面采用智能容差。\n点击或右键托盘图标：暂停 / 打开主面板 / 完全退出。\n全屏窗口（如浏览器 F11、全屏游戏）不会应用。",22,458,409,80,muted);
         note.Font=new Font(panel.Font.FontFamily,9);
         panel.ResumeLayout(true);
@@ -1309,7 +862,6 @@ sealed class Host {
             vals[3].Text=controls[3].Value+"%";
             vals[4].Text=controls[4].Value+"%";
             for(int i=2;i<5;i++)controls[i].Enabled=cfg.Protect;
-            pictures.Enabled=cfg.Protect;
         };
         labels();
         updatePanel=()=>{
@@ -1346,12 +898,6 @@ sealed class Host {
             cfg.Protect=check.Checked;labels();
             for(int i=workers.Count-1;i>=0;i--){
                 try{workers[i].RefreshProtection();}catch{DropAt(i);}
-            }
-        };
-        pictures.CheckedChanged+=(s,e)=>{
-            cfg.Recognize=pictures.Checked;
-            for(int i=workers.Count-1;i>=0;i--){
-                try{workers[i].RefreshRecognition();}catch{DropAt(i);}
             }
         };
         panel.FormClosing+=(s,e)=>{if(!exiting){e.Cancel=true;panel.Hide();}};
@@ -1455,7 +1001,7 @@ sealed class Host {
     int testPollInterval=FallbackInterval;
     internal void FixtureStart(uint pid,HashSet<IntPtr> allowed,Action<IntPtr> attached,bool useEvents=true,int interval=FallbackInterval){
         testAllowed=allowed;Glass.testEligibleFixtures=allowed;testAttached=attached;window=new HostForm();window.SetHandler(OnCommand);
-        if(useEvents)arrival=new WindowArrival(window.Handle,pid);cfg.Recognize=false;testPollInterval=interval;nextScan=clock.ElapsedMilliseconds+interval;
+        if(useEvents)arrival=new WindowArrival(window.Handle,pid);testPollInterval=interval;nextScan=clock.ElapsedMilliseconds+interval;
         timer.Tick+=(s,e)=>Tick();timer.Start();
     }
     internal void FixtureStop(){timer.Stop();if(arrival!=null){arrival.Dispose();arrival=null;}RetryStops();if(window!=null)window.Dispose();}

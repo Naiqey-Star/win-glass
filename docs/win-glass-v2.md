@@ -1,35 +1,35 @@
-# WinGlass v2.0.0 — live backdrop engine
+# WinGlass v2.0.1 — live backdrop engine
 
 ## 下载与启动 / Getting started
 
 - Windows 11 x64 and .NET Framework 4.8. Win10, ARM64, and previous Windows builds are not validated for this engine.
-- Download the [v2.0.0 executable and matching SHA-256 checksum](../v2/releases/) or check the [releases page](https://github.com/Naiqey-Star/win-glass/releases). This is a portable executable, not the v1.x installer.
+- Download the [v2.0.1 executable and matching SHA-256 checksum](../v2/releases/) or check the [releases page](https://github.com/Naiqey-Star/win-glass/releases). This is a portable executable, not the v1.x installer.
 - Fully exit any previous WinGlass or GlassAuto version first. Run the new executable from a stable location as a normal user. It starts in the tray and registers its executable path for startup in the current user's Run key; removing or moving the file requires updating or removing that startup entry. No administrator access is needed for ordinary windows.
 - Use the tray menu to pause/resume, open the panel, or fully exit. F1 performs the same pause/resume action when registered; when the key is in use, use the tray menu.
-- In the panel, the Gaussian blur slider changes blur radius and the background-transmission slider changes how much background is visible. The automatic foreground mode attempts to retain controls, text, images, and album art; tolerance, feathering, and soft shadow adjust the matte when appropriate. Ordinary windows are automatically detected, and fullscreen windows are excluded.
+- In the panel, the Gaussian blur slider changes blur radius and the background-transmission slider changes how much background is visible. The automatic foreground mode attempts to retain text and icons. Images and album covers no longer receive separate protection. Tolerance, feathering, and soft shadow adjust the matte when appropriate. Ordinary windows are automatically detected, and fullscreen windows are excluded.
 
 ### 中文简明说明
 
-1. 下载 [v2.0.0 便携版及 SHA-256 校验值](../v2/releases/)，或查看 [Releases](https://github.com/Naiqey-Star/win-glass/releases)。支持 Windows 11 x64、.NET Framework 4.8；不要当作 v1.x 的安装包使用。
+1. 下载 [v2.0.1 便携版及 SHA-256 校验值](../v2/releases/)，或查看 [Releases](https://github.com/Naiqey-Star/win-glass/releases)。支持 Windows 11 x64、.NET Framework 4.8；不要当作 v1.x 的安装包使用。
 2. 先完全退出任何旧 WinGlass / GlassAuto，再将新版放在固定目录运行。它常驻托盘，并将当前路径注册为本用户的开机启动项；改变目录时需要更新该项，若不再使用，应在启动应用设置中关闭或删除对应启动项。
 3. 托盘菜单支持暂停、打开面板、完全退出。F1 全局热键可用时同样执行暂停/恢复；如果被其他应用占用，则使用托盘菜单。
-4. 高斯模糊与背景透出比例独立调节；自动模式尽量保留前景文字、控件与图片。遇到特定应用时可调整容差、羽化和柔影。普通窗口自动发现，全屏窗口排除。
+4. 高斯模糊与背景透出比例独立调节；自动模式尽量保留文字和图标，图片与封面不再单独识别或保护。遇到特定应用时可调整容差、羽化和柔影。普通窗口自动发现，全屏窗口排除。
 
 ## Design / 设计
 
-The new engine builds a live lower-window composition from DWM shared thumbnails and applies Gaussian blur to that lower scene. A separate foreground path attempts to retain contrasting features and protect image regions. It uses Windows UI Automation hints and application-specific heuristics; it does not assume a static wallpaper bitmap. This architecture can reproduce changes in the actual underlying windows while the target stays in use. Attachment follows an event-driven discovery path with a bounded retry and short fallback scan. The first content frame must exist before safe sampling; a zero-latency blur before that frame is not guaranteed.
+The new engine builds a live lower-window composition from DWM shared thumbnails and applies Gaussian blur to that lower scene. A separate foreground path attempts to retain contrasting text and icons. It uses local contrast and color differences without scanning for artwork. This architecture can reproduce changes in the actual underlying windows while the target stays in use. Attachment follows an event-driven discovery path with a bounded retry and short fallback scan. The first content frame must exist before safe sampling; a zero-latency blur before that frame is not guaranteed.
 
-新版由 DWM 共享缩略图构建实时下层场景，仅对下层场景进行高斯模糊。独立的前景路径尝试保留对比度并保护识别出的图片区域，通过 UI Automation 与应用特定启发式辅助识别，不依赖静态壁纸截图作为背景。
+新版由 DWM 共享缩略图构建实时下层场景，仅对下层场景进行高斯模糊。独立的前景路径尝试通过颜色差异和局部对比度保留文字与图标，不依赖静态壁纸截图作为背景。
 
 ## Known limitations / 已知限制
 
 - The shared-thumbnail entry point (#147) is not a public Windows API. Future Windows builds or composition changes may affect compatibility.
-- Universal pixel-perfect segmentation is not guaranteed. Text antialiasing, artwork, transparent interfaces, inaccessible UIA providers, and some GPU-rendered applications can yield imperfect foreground protection.
+- Universal pixel-perfect segmentation is not guaranteed. Text antialiasing, artwork, transparent interfaces, and some GPU-rendered applications can yield imperfect foreground protection.
 - Protected, inaccessible, fullscreen, tool or special overlay windows may be excluded. A hard process kill or OS crash is different from orderly pause/exit and cannot guarantee restoration.
 - The v1.x Python app's dynamic focus/cascade/hover policies, customizable keyboard shortcuts and multilingual interface are not all implemented in the new engine. If those features are important, keep using the legacy release until migrated. Do not run both engines concurrently.
 
 - DWM 共享缩略图 (#147) 为未公开接口，未来的 Windows 版本可能改变其行为。
-- 尚不能保证所有应用像素级准确分离前景；字体抗锯齿、图片、半透明界面、UIA 不可用或 GPU 自绘应用都可能带来不完美的识别效果。
+- 尚不能保证所有应用像素级准确分离前景；字体抗锯齿、图片、半透明界面、或 GPU 自绘应用都可能带来不完美的识别效果。
 - 全屏、高权限、受保护或特殊工具窗口可能被跳过。强制结束进程或系统崩溃与正常暂停/退出不同，无法保证还原。
 - v1.x 的焦点/层叠/悬停透明度规则、可自定义热键和多语言界面并未全部迁移。如果依赖上述功能，可以继续使用旧版，切勿同时运行。
 
@@ -44,9 +44,9 @@ Open PowerShell in the repository root:
 .\v2\dist\WinGlass.Tests.exe
 ```
 
-The build uses the 64-bit .NET Framework C# compiler and system WinForms/WPF UI Automation assemblies. Tests create only isolated Windows test fixture windows; no normal startup registration or global hotkey scan should be performed. The visual checks need a visible interactive desktop and can report an unverified result when screen pixels are occluded. See the release notes for the exact observed test results.
+The build uses the 64-bit .NET Framework C# compiler and system WinForms and System.Drawing assemblies. Tests create only isolated Windows test fixture windows; no normal startup registration or global hotkey scan should be performed. The visual checks need a visible interactive desktop and can report an unverified result when screen pixels are occluded. See the release notes for the exact observed test results.
 
-构建使用系统 64 位 .NET Framework C# 编译器、WinForms 和 UI Automation 程序集。测试使用独立窗口，不启动正常托盘程序或修改开机启动项。像素视觉测试需要可见桌面；若窗口遮挡，可能无法验证。具体测试结果见发行说明。
+构建使用系统 64 位 .NET Framework C# 编译器、WinForms 和 System.Drawing 程序集。测试使用独立窗口，不启动正常托盘程序或修改开机启动项。像素视觉测试需要可见桌面；若窗口遮挡，可能无法验证。具体测试结果见发行说明。
 
 ## License / 许可
 

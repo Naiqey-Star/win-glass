@@ -39,28 +39,12 @@ internal static class GlassAutoTests {
     static Color Pixel(Point p){using(var b=new Bitmap(1,1)){using(var g=Graphics.FromImage(b))g.CopyFromScreen(p,Point.Empty,b.Size);return b.GetPixel(0,0);}}
     static int Dist(Color a,Color b){return Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);}
     static int InvokeAlpha(int percent){return (int)typeof(Glass).GetMethod("NativeAlpha",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{percent});}
-    static int[] Shape(int size,int radius,bool patch){
-        int bg=Color.Black.ToArgb(),fg=Color.SkyBlue.ToArgb();int[] a=new int[size*size];
-        for(int y=0;y<size;y++)for(int x=0;x<size;x++){
-            int cx=x<radius?radius:(x>=size-radius?size-radius-1:x);
-            int cy=y<radius?radius:(y>=size-radius?size-radius-1:y);
-            bool outside=(x-cx)*(x-cx)+(y-cy)*(y-cy)>radius*radius;
-            a[y*size+x]=(outside||(patch&&x<22&&y<5))?bg:fg;
-        }
-        return a;
-    }
-    static float Radius(int n,int r,bool patch,int corner){
-        return (float)typeof(Glass).GetMethod("CornerRadius",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{Shape(n,r,patch),n,0,0,n,n,corner,Color.Black.ToArgb()});
-    }
     static void Pure(){
+        Assert(new Settings().Protect,"text and icon protection defaults to on");
+        foreach(var assembly in typeof(Glass).Assembly.GetReferencedAssemblies())
+            Assert(!assembly.Name.StartsWith("UIAutomation"),"independent of UI Automation: "+assembly.Name);
         Assert(InvokeAlpha(0)==255,"native alpha at 0%");Assert(InvokeAlpha(45)==141,"native alpha at 45%");
         Assert(InvokeAlpha(100)==2&&InvokeAlpha(110)==2&&InvokeAlpha(-10)==255,"minimum visible hit-test alpha at 100%");
-        Assert(Radius(100,0,false,0)==0,"rectangular artwork has zero radius");
-        float rounded=Radius(100,16,false,0),circle=Radius(100,50,false,0);
-        Console.WriteLine("Measured synthetic shape radii: rounded="+rounded+", circle="+circle);
-        Assert(Math.Abs(rounded-16)<5,"rounded artwork boundary");
-        Assert(circle>=44&&circle<=50,"circular artwork boundary");
-        Assert(Radius(100,0,true,0)==0,"background-colored rectangular artwork patch isn't a rounded corner");
     }
     sealed class FixtureWindow:Form {
         readonly bool marked;
@@ -129,6 +113,11 @@ internal static class GlassAutoTests {
         PostMessage(lo,0x800B,Z,Z);Pump(150);cfg.Alpha=70;cfg.Radius=7;upper.SetBackdrop(70);upper.Tick();Pump(150);
         pixelsVerified=true;
     }
+    // Publish a complete record, even if the parent polls during startup.
+    static void PublishHandles(string path,string handles){
+        File.WriteAllText(path+".tmp",handles);
+        File.Move(path+".tmp",path);
+    }
     static void FixtureMain(string ready){
         var work=Screen.PrimaryScreen.WorkingArea;
         int w=Math.Min(420,work.Width-100),ht=Math.Min(330,work.Height-100);
@@ -136,7 +125,7 @@ internal static class GlassAutoTests {
         var a=Fixture("WinGlass 09 Test Lower",new Rectangle(work.Left+35,work.Top+35,w,ht),Color.FromArgb(25,205,40));
         var b=Fixture("WinGlass Auto Test Upper",new Rectangle(work.Left+180,work.Top+105,w,ht),Color.White,true);
         ground.Show();a.Show();b.Show();KeepAtFront(ground.Handle);KeepAtFront(a.Handle);KeepAtFront(b.Handle);b.Activate();Application.DoEvents();DwmFlush();
-        File.WriteAllText(ready,a.Handle.ToInt64()+"|"+b.Handle.ToInt64()+"|"+ground.Handle.ToInt64());
+        PublishHandles(ready,a.Handle.ToInt64()+"|"+b.Handle.ToInt64()+"|"+ground.Handle.ToInt64());
         var ctx=new ApplicationContext();
         int closed=0;EventHandler finish=(s,e)=>{if(++closed>=3)ctx.ExitThread();};ground.FormClosed+=(s,e)=>finish(s,e);a.FormClosed+=(s,e)=>finish(s,e);b.FormClosed+=(s,e)=>finish(s,e);
         var timeout=new System.Windows.Forms.Timer{Interval=40000};timeout.Tick+=(s,e)=>{timeout.Stop();a.Close();b.Close();ground.Close();ctx.ExitThread();};timeout.Start();
@@ -147,7 +136,7 @@ internal static class GlassAutoTests {
         var ground=Fixture("WinGlass timing backdrop",new Rectangle(work.X+20,work.Y+20,440,340),Color.FromArgb(25,55,225));
         var target=Fixture("WinGlass timing target",new Rectangle(work.X+80,work.Y+60,310,250),Color.White,true);
         ground.Show();KeepAtFront(ground.Handle);IntPtr targetHandle=target.Handle; // created but NOT shown
-        File.WriteAllText(ready,ground.Handle.ToInt64()+"|"+targetHandle.ToInt64());
+        PublishHandles(ready,ground.Handle.ToInt64()+"|"+targetHandle.ToInt64());
         var ctx=new ApplicationContext();
         var timeout=new System.Windows.Forms.Timer{Interval=15000};
         timeout.Tick+=(s,e)=>{timeout.Stop();target.Close();ground.Close();ctx.ExitThread();};
@@ -183,7 +172,7 @@ internal static class GlassAutoTests {
     static void Runtime(bool known,bool requirePixels){
         if(known)Console.WriteLine("FIXTURE MODE: uses known synthetic colors; automatic screen sampling is not being tested.");
         string ready=Path.Combine(Path.GetTempPath(),"WinGlass10-test-"+Guid.NewGuid().ToString("N")+".txt");
-        Process child=null;IntPtr lo=Z,hi=Z,ground=Z;Glass lower=null,upper=null;var cfg=new Settings{Mode=1,Recognize=false,Protect=true,Alpha=70,Radius=7};
+        Process child=null;IntPtr lo=Z,hi=Z,ground=Z;Glass lower=null,upper=null;var cfg=new Settings{Mode=1,Protect=true,Alpha=70,Radius=7};
         try{
             child=Process.Start(new ProcessStartInfo{FileName=Application.ExecutablePath,Arguments="--fixture \""+ready+"\"",UseShellExecute=false,CreateNoWindow=true});
             Stopwatch sw=Stopwatch.StartNew();while(!File.Exists(ready)&&sw.ElapsedMilliseconds<6000)Pump(40);

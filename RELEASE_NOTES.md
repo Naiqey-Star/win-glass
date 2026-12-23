@@ -1,3 +1,22 @@
+# WinGlass v2.0.1 — 简化前景保护 / Simplified foreground protection
+
+Windows 11 x64 · .NET Framework 4.8
+
+[下载便携版 / Download](v2/releases/WinGlass-v2.0.1-x64.exe) · [SHA-256](v2/releases/WinGlass-v2.0.1-x64.exe.sha256)
+
+- 移除“自动识别图片和封面”、图片控件扫描、播放器封面检测及独立图片合成层。文字和图标保护继续可用。图片里接近底色的部分可能透出背景。
+- Removed the automatic image and album cover option, UI Automation image scanning, player artwork detection and separate image overlays. Text and icon protection remains available. Parts of images close to the background color may become transparent.
+- 升级前请从托盘完全退出旧版，再运行新版。运行后会更新当前用户的登录启动项。
+- Exit the previous version from the tray before launching. Launching updates the current user's startup entry.
+
+## Verification / 验证
+
+Pure checks 9/9, window discovery 15/15, visual and restoration checks 37/39. Live backdrop changes, Gaussian blur, resize and restoration passed. Two checks also reported in v2.0.0 still fail. The foreground test mark can fade with blur enabled or at 45% background transmission.
+
+基础测试 9/9，窗口发现 15/15，视觉与还原测试 37/39。实时背景、模糊、缩放与还原通过。仍有两项旧版已有的前景测试失败，在开启模糊或背景透出 45% 时，前景标记可能变淡。
+
+---
+
 # WinGlass v2.0.0 — live glass engine / 实时玻璃引擎
 
 **Windows 11 x64 · .NET Framework 4.8**
