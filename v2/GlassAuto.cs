@@ -16,8 +16,8 @@ using System.Diagnostics;
 using Microsoft.Win32;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("2.0.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.0.1.0")]
+[assembly: System.Reflection.AssemblyVersion("2.0.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.2.0")]
 
 sealed class Settings {
     public int Radius=8, Alpha=45, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -247,7 +247,7 @@ class Glass : Form {
     IntPtr localBound,localBase,difference,localMatte;
     bool textured=false;int treatment=0;
     Color mainColor;
-    bool attachedCopy;
+    bool attachedCopy,strokeAttached;
     IntPtr Effect(int slot){
         IntPtr fx;
         Check(Call<Create>(d3,slot)(d3,out fx),"Create effect "+slot);
@@ -267,6 +267,7 @@ class Glass : Form {
         Check(Call<Create>(device,6)(device,out container),"Text group");
         Check(Call<Add>(stack,16)(stack,container,1,root),"Text");
         attachedCopy=true;
+        Check(Call<Create>(device,6)(device,out strokes),"Stroke group");
         // Coverage from color contrast. Smooth only the estimate of interior density.
         source=Effect(26);
         curve=Effect(32);mask=Effect(26);In(mask,0,curve);
@@ -279,6 +280,13 @@ class Glass : Form {
         Matrix(filled,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,6, 0,0,0,-4.2f);
         edgeCurve=Effect(32);edgeMask=Effect(26);In(edgeMask,0,edgeCurve);
         Matrix(edgeMask,0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,0, 0,0,0,0);
+        // Ramp the extra copy from zero at 2/3 coverage to full at 1.
+        // Leave faint antialiasing to the existing feathered foreground.
+        coverage=Effect(26);In(coverage,0,edgeMask);
+        Matrix(coverage,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,3, 0,0,0,-2);
+        ink=Effect(33);In(ink,0,source);In(ink,1,coverage);
+        Check(Call<WithInt>(ink,4)(ink,2),"Stroke clip");
+        Check(Call<WithPtr>(strokes,10)(strokes,ink),"Stroke effect");
         // Preserve opaque foreground detail up to its edge. Restrict support to foreground pixels
         // so blurred mask values cannot paint the old background into counters.
         rim=Effect(26);In(rim,0,density);
@@ -339,6 +347,9 @@ class Glass : Form {
         try{int[] v=new int[bmp.Width*bmp.Height];Marshal.Copy(d.Scan0,v,0,v.Length);return v;}
         finally{bmp.UnlockBits(d);}
     }
+    // Keep high-contrast strokes on a separate, pointwise path. The neighborhood
+    // and shadow filters can lose coverage during partial compositor redraws.
+    IntPtr strokes,strokeFace,strokeId,coverage,ink;
     Size frame;
     void UpdateImage(Rectangle b){
         Rect wr;
@@ -351,11 +362,24 @@ class Glass : Form {
             var p=new Thumb{flags=31|0x4000000,dest=full,src=full,alpha=255,visible=1};
             Check(MakeWindow(Handle,target,0,ref p,device,out face,out faceId),"Foreground");
             Check(Call<Add>(container,16)(container,face,1,Z),"Foreground add");
+            if(strokeAttached)UpdateStrokes(size);
             frame=size;
         }
+        Place(strokes,wr.l-b.Left,wr.t-b.Top);
         Place(container,wr.l-b.Left,wr.t-b.Top);
     }
+    void UpdateStrokes(Size size){
+        Check(Call<Method>(strokes,18)(strokes),"Clear strokes");
+        Unreg(ref strokeId);Drop(ref strokeFace);
+        if(size.IsEmpty)return;
+        var full=new Rect{r=size.Width,b=size.Height};
+        var p=new Thumb{flags=31|0x4000000,dest=full,src=full,alpha=255,visible=1};
+        Check(MakeWindow(Handle,target,0,ref p,device,out strokeFace,out strokeId),"Stroke surface");
+        Check(Call<Add>(strokes,16)(strokes,strokeFace,1,Z),"Stroke content");
+    }
     void FreeForeground(){
+        Unreg(ref strokeId);Drop(ref strokeFace);Drop(ref ink);Drop(ref coverage);Drop(ref strokes);
+        strokeAttached=false;
         attachedCopy=false;
         Drop(ref localMatte);Drop(ref difference);Drop(ref localBase);Drop(ref localBound);
         Drop(ref rim);Drop(ref solid);Drop(ref details);
@@ -424,6 +448,13 @@ class Glass : Form {
             if(cfg.Protect)Check(Call<Add>(stack,16)(stack,container,1,root),"Protect");
             else Check(Call<WithPtr>(stack,17)(stack,container),"Unprotect");
             attachedCopy=cfg.Protect;
+        }
+        bool needStrokes=cfg.Protect&&!textured;
+        if(needStrokes!=strokeAttached){
+            UpdateStrokes(needStrokes?frame:Size.Empty);
+            if(needStrokes)Check(Call<Add>(stack,16)(stack,strokes,1,container),"Strokes");
+            else Check(Call<WithPtr>(stack,17)(stack,strokes),"Hide strokes");
+            strokeAttached=needStrokes;
         }
         Commit();
     }
@@ -825,7 +856,7 @@ sealed class Host {
         var ink=Color.FromArgb(34,45,61);
         var muted=Color.FromArgb(76,93,111);
         var teal=Color.FromArgb(0,100,97);
-        panel=new Form{Text="WinGlass 2.0.1   /   Auto",ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
+        panel=new Form{Text="WinGlass 2.0.2   /   Auto",ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
             Font=new Font("Microsoft YaHei UI",10),BackColor=Color.FromArgb(247,249,252),FormBorderStyle=FormBorderStyle.FixedSingle,MaximizeBox=false};
         panel.SuspendLayout();
         panel.AutoScaleDimensions=new SizeF(96,96);panel.AutoScaleMode=AutoScaleMode.Dpi;

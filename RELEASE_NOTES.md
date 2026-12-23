@@ -1,3 +1,18 @@
+# WinGlass v2.0.2 — 前景清晰度修复 / Foreground clarity
+
+[下载 / Download](v2/releases/WinGlass-v2.0.2-x64.exe) · [SHA-256](v2/releases/WinGlass-v2.0.2-x64.exe.sha256)
+
+纯色背景下，高对比度笔画与羽化、柔影分开合成，减少调整模糊和背景透出比例时文字与图标变淡的问题。 纹理模式沿用原有处理。图片和封面识别保持移除。升级时先从托盘退出旧版。
+
+On solid backgrounds, high-contrast strokes now render separately from feathering and shadows to keep text and icons clear when blur or transparency changes. Textured backgrounds retain the existing processing. Automatic artwork detection remains removed. Exit the old version from the tray before upgrading.
+
+## Verification / 测试
+
+- Windows 11 x64 · 基础测试 9/9，窗口发现 15/15，自动取色与已知底色的视觉及恢复测试各 44/44。
+- Synthetic WinForms fixture, 8 samples per setting. The black stroke stayed #000000 at 14 px blur with 100% and 45% transmission, after toggling protection, and at 10 px / 35% in auto mode. Actual apps may differ.
+
+---
+
 # WinGlass v2.0.1 — 简化前景保护 / Simplified foreground protection
 
 Windows 11 x64 · .NET Framework 4.8

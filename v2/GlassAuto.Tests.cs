@@ -81,6 +81,19 @@ internal static class GlassAutoTests {
         SetWindowPos(h,new IntPtr(-2),0,0,0,0,0x13);
     }
     static int MaxStep(Point p,int span){int max=0;Color previous=Pixel(new Point(p.X-span,p.Y));for(int i=-span+1;i<=span;i++){Color current=Pixel(new Point(p.X+i,p.Y));max=Math.Max(max,Dist(previous,current));previous=current;}return max;}
+    static void CheckStroke(IntPtr hi,IntPtr overlay,string phase){
+        Point mark=ClientPoint(hi,101,145),edge=ClientPoint(hi,115,145);
+        int peak=0,contrast=765;
+        for(int i=0;i<8;i++){
+            Pump(24);
+            if(!IsFixtureAt(mark,hi,overlay)||!IsFixtureAt(edge,hi,overlay))
+                throw new Exception("occluded during "+phase);
+            Color sample=Pixel(mark);
+            peak=Math.Max(peak,Math.Max(sample.R,Math.Max(sample.G,sample.B)));
+            contrast=Math.Min(contrast,Dist(sample,Pixel(edge)));
+        }
+        Assert(peak<65&&contrast>90,phase+" over eight frames: peak="+peak+", min contrast="+contrast);
+    }
     static void VisualAcceptance(Glass upper,Settings cfg,IntPtr hi,IntPtr lo,IntPtr ground){
         Point left=ClientPoint(hi,200,150),right=ClientPoint(hi,345,150),mark=ClientPoint(hi,101,145),edge=ClientPoint(hi,115,145);
         KeepAtFront(ground);KeepAtFront(lo);KeepAtFront(hi);upper.Tick();Pump(80);cfg.Alpha=100;cfg.Radius=0;upper.SetBackdrop(100);upper.Tick();Pump(220);
@@ -106,10 +119,20 @@ internal static class GlassAutoTests {
         Assert(blurred.R>blurred.G+30&&blurred.R>blurred.B+20,"Gaussian blur still reveals actual lower red, not self-haze");
         Assert(sharpStep>40&&blurredStep<sharpStep*.8,"Gaussian radius smooths actual lower-window boundary");
         Assert(Dist(blurMark,blackStable)<65&&Dist(blurMark,blurEdge)>90,"foreground stays sharp while actual backdrop is blurred");
+        CheckStroke(hi,upper.Handle,"blurred stroke");
         cfg.Alpha=45;upper.SetBackdrop(45);Pump(180);Color defaultRed=Pixel(left),defaultBlue=Pixel(right),defaultMark=Pixel(mark);
         Console.WriteLine("Actual pixels at default 45% reveal: red="+defaultRed+", blue="+defaultBlue+", mark="+defaultMark);
         Assert(defaultRed.R>defaultRed.G+25&&defaultBlue.B>defaultBlue.R+25&&Dist(defaultRed,defaultBlue)>70,"default 45% reveal shows distinct lower-window colors");
         Assert(defaultMark.R<65&&defaultMark.G<65&&defaultMark.B<65,"default reveal preserves foreground mark");
+        CheckStroke(hi,upper.Handle,"45% stroke");
+        cfg.Protect=false;upper.RefreshProtection();Pump(180);
+        Assert(Pixel(mark).R>75,"disabling protection removes the sharp layer");
+        cfg.Protect=true;upper.RefreshProtection();Pump(180);
+        CheckStroke(hi,upper.Handle,"re-enabled stroke");
+        cfg.Mode=0;cfg.Radius=10;cfg.Alpha=35;cfg.Tolerance=32;cfg.Feather=100;
+        upper.ReloadMode();upper.Tick();Pump(200);
+        CheckStroke(hi,upper.Handle,"auto 10px / 35%");
+        cfg.Mode=1;cfg.Tolerance=4;cfg.Feather=93;upper.ReloadMode();
         PostMessage(lo,0x800B,Z,Z);Pump(150);cfg.Alpha=70;cfg.Radius=7;upper.SetBackdrop(70);upper.Tick();Pump(150);
         pixelsVerified=true;
     }
