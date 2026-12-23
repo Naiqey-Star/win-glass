@@ -35,11 +35,25 @@ internal static class GlassAutoTests {
         if(valid)pass++;else fail++;
     }
     static void Pump(int ms){var sw=Stopwatch.StartNew();do{Application.DoEvents();Thread.Sleep(15);}while(sw.ElapsedMilliseconds<ms);DwmFlush();}
+    // Pump alone dispatches messages, but doesn't drive the Host's timer in
+    // this isolated harness. Keep both glass workers running between changes.
+    static void RunStack(Glass lower,Glass upper,int ms){
+        var sw=Stopwatch.StartNew();
+        do{
+            if(!lower.Tick()||!upper.Tick())throw new Exception("stack stopped while animating");
+            Pump(24);
+        }while(sw.ElapsedMilliseconds<ms);
+    }
     static int Alpha(IntPtr h){int k,f;byte a;return GetLayeredWindowAttributes(h,out k,out a,out f)&&f==2?a:-1;}
     static Color Pixel(Point p){using(var b=new Bitmap(1,1)){using(var g=Graphics.FromImage(b))g.CopyFromScreen(p,Point.Empty,b.Size);return b.GetPixel(0,0);}}
     static int Dist(Color a,Color b){return Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);}
     static int InvokeAlpha(int percent){return (int)typeof(Glass).GetMethod("NativeAlpha",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{percent});}
     static void Pure(){
+        Assert(Glass.Corner(2,0,false,96)==8&&Glass.Corner(3,0,false,144)==6,"round and small DPI-scaled corners");
+        Assert(Glass.Corner(2,0,true,96)==0&&Glass.Corner(1,0xCF0000,false,96)==0&&Glass.Corner(0,0,false,96)==0,"maximized, opt-out and borderless corners");
+        Assert(Glass.IsHelperClass("IME",0)&&Glass.IsHelperClass("MSCTFIME UI",0)&&Glass.IsHelperClass("CandidateWindow",0),"input helpers excluded");
+        Assert(Glass.IsHelperClass("SysDragImage",0)&&Glass.IsHelperClass("DragImage",0)&&Glass.IsHelperClass("custom",0x8000080),"drag helpers excluded");
+        Assert(!Glass.IsHelperClass("Chrome_WidgetWin_1",0x280100)&&!Glass.IsHelperClass("Windows.UI.Core.CoreWindow",0x200000),"ordinary apps retained");
         foreach(int percent in new[]{0,35,45,100}){
             int prev=255;bool smooth=true;
             for(int ms=0;ms<=300;ms++){
@@ -50,14 +64,25 @@ internal static class GlassAutoTests {
             Assert(smooth&&Glass.RevealOpacity(percent,0)==255&&prev==InvokeAlpha(percent)&&
                 Glass.RevealOpacity(percent,500)==prev,"300ms entrance "+percent+"%");
         }
-        Assert(new Settings().Protect,"text and icon protection defaults to on");
+        var defaults=new Settings();
+        Assert(!defaults.Protect&&defaults.Radius==5&&defaults.Alpha==25&&defaults.Mode==0,"compact appearance defaults");
         foreach(var assembly in typeof(Glass).Assembly.GetReferencedAssemblies())
             Assert(!assembly.Name.StartsWith("UIAutomation"),"independent of UI Automation: "+assembly.Name);
         Assert(InvokeAlpha(0)==255,"native alpha at 0%");Assert(InvokeAlpha(45)==141,"native alpha at 45%");
         Assert(InvokeAlpha(100)==2&&InvokeAlpha(110)==2&&InvokeAlpha(-10)==255,"minimum visible hit-test alpha at 100%");
     }
+    sealed class FixturePanel:TrayForm {
+        protected override bool ShowWithoutActivation{get{return true;}}
+    }
     sealed class FixtureWindow:Form {
         readonly bool marked;
+        bool lowerMark,pattern;
+        int motion;
+        static Rectangle Dot(int i,int frame){
+            int size=5+(frame*3+i*7)%14;
+            return new Rectangle(168+i*44+(frame*(i+2))%14,54+(frame*(i+3))%30,size,size);
+        }
+        [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
         public FixtureWindow(string title,Rectangle rect,Color fill,bool mark){
             Text=title;StartPosition=FormStartPosition.Manual;Bounds=rect;BackColor=fill;ShowInTaskbar=true;marked=mark;
             if(mark){
@@ -68,9 +93,27 @@ internal static class GlassAutoTests {
         protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x8000000;return p;}}
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);
+            if(pattern){
+                e.Graphics.Clear(Color.White);
+                for(int x=0;x<Width;x+=4)e.Graphics.FillRectangle(Brushes.Black,x,0,2,Height);
+                e.Graphics.FillRectangle(Brushes.White,300,215,230,55);
+                e.Graphics.DrawString("WinGlass 文字清晰度测试",Font,Brushes.Black,318,230);
+            }
+            if(motion>0)for(int i=0;i<4;i++)e.Graphics.FillEllipse(Brushes.Black,Dot(i,motion));
+            if(lowerMark)e.Graphics.FillRectangle(Brushes.Black,300,185,50,50);
             if(marked){e.Graphics.FillRectangle(Brushes.Black,95,125,14,55);e.Graphics.FillRectangle(Brushes.DarkRed,120,125,32,32);}
         }
         protected override void WndProc(ref Message m){
+            if(m.Msg==0x8013){
+                int next=m.WParam.ToInt32();
+                for(int i=0;i<4;i++)Invalidate(Rectangle.Union(Dot(i,motion),Dot(i,next)));
+                motion=next;Update();return;
+            }
+            if(m.Msg==0x8010){pattern=m.WParam!=Z;Invalidate();Update();return;}
+            if(m.Msg==0x8011){int pref=m.WParam.ToInt32();DwmSetWindowAttribute(Handle,33,ref pref,4);return;}
+            if(m.Msg==0x8012){Invalidate(new Rectangle(m.WParam.ToInt32(),75,32,32));Update();return;}
+            if(m.Msg==0x800E&&marked){Controls[0].Text="输入测试 "+m.WParam.ToInt32();Update();return;}
+            if(m.Msg==0x800D){lowerMark=m.WParam!=Z;Invalidate();Update();return;}
             if(m.Msg==0x800C){Show();KeepAtFront(Handle);Activate();Update();return;}
             if(m.Msg==0x800B){BackColor=m.WParam.ToInt32()==1?Color.FromArgb(225,25,35):Color.FromArgb(25,205,40);Invalidate();Update();return;}
             base.WndProc(ref m);
@@ -142,6 +185,7 @@ internal static class GlassAutoTests {
         Assert(defaultMark.R<65&&defaultMark.G<65&&defaultMark.B<65,"default reveal preserves foreground mark");
         CheckStroke(hi,upper.Handle,"45% stroke");
         cfg.Protect=false;upper.RefreshProtection();Pump(180);
+        Assert(!upper.TestHasCopy,"disabled protection unregisters all foreground thumbnails");
         Assert(Pixel(mark).R>75,"disabling protection removes the sharp layer");
         cfg.Protect=true;upper.RefreshProtection();Pump(180);
         CheckStroke(hi,upper.Handle,"re-enabled stroke");
@@ -160,7 +204,7 @@ internal static class GlassAutoTests {
     static void FixtureMain(string ready){
         var work=Screen.PrimaryScreen.WorkingArea;
         int w=Math.Min(420,work.Width-100),ht=Math.Min(330,work.Height-100);
-        work.Offset(Math.Max(0,work.Width-w-205),Math.Max(0,work.Height-ht-155));
+        work.Offset(Math.Max(0,(work.Width-w-180)/2),Math.Max(0,(work.Height-ht-110)/2));
         var ground=Fixture("WinGlass 09 Test Backdrop",new Rectangle(work.Left+12,work.Top+12,w+170,ht+90),Color.FromArgb(25,55,225));
         var a=Fixture("WinGlass 09 Test Lower",new Rectangle(work.Left+35,work.Top+35,w,ht),Color.FromArgb(25,205,40));
         var b=Fixture("WinGlass Auto Test Upper",new Rectangle(work.Left+180,work.Top+105,w,ht),Color.White,true);
@@ -234,6 +278,25 @@ internal static class GlassAutoTests {
             Pump(250);upper.Tick();Pump(120);
             try{VisualAcceptance(upper,cfg,hi,lo,ground);}
             catch(Exception e){Console.WriteLine("UNVERIFIED pixel acceptance: "+e.Message);if(requirePixels)fail++;cfg.Alpha=70;cfg.Radius=7;upper.SetBackdrop(70);upper.Tick();}
+            KeepAtFront(ground);KeepAtFront(lo);KeepAtFront(hi);
+            PostMessage(lo,0x800B,Z,Z);Pump(180);upper.Tick();Pump(180);
+            // A disposable no-activate tool window moves between the target and
+            // glass like a candidate strip or a drag helper. Do not reorder it.
+            int before=Style(lo,-20);
+            SetStyle(lo,-20,before|0x08000080);
+            try{
+                R box;GetWindowRect(lo,out box);
+                bool stable=true;
+                for(int step=0;step<4;step++){
+                    stable&=SetWindowPos(lo,hi,box.Bounds.X+step*5,box.Bounds.Y,0,0,0x11);
+                    Pump(145);
+                    stable&=upper.TestInPlace()&&upper.Tick()&&!upper.TestContains(lo)&&!Glass.IsEligible(lo);
+                }
+                Assert(stable,"moving candidate/drag popup is never mirrored or targeted");
+                SetWindowPos(lo,hi,box.Bounds.X,box.Bounds.Y,0,0,0x11);
+            }finally{SetStyle(lo,-20,before);}
+            Pump(150);upper.Tick();Pump(150);
+            Assert(upper.TestContains(lo),"normal lower window returns after transient style clears");
             // Give lower fixture a pre-existing layered state and preserve alpha=177.
             SetStyle(lo,-20,Style(lo,-20)|Layer);
             Assert(SetLayeredWindowAttributes(lo,0,177,2)&&Alpha(lo)==177,"fixture original layered alpha 177");
@@ -246,11 +309,65 @@ internal static class GlassAutoTests {
             Assert(Alpha(lo)==InvokeAlpha(35),"entrance cannot override slider");
             lower.SetBackdrop(70);
             Assert(Alpha(lo)==InvokeAlpha(70),"lower glass active at slider alpha");
-            uint pid=(uint)child.Id;
-            object[] managed={lo,pid,(byte)0};
-            bool found=(bool)typeof(Glass).GetMethod("OriginalBackdropAlpha",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,managed);
-            Assert(found&&(byte)managed[2]==177,"lower backdrop uses recorded original alpha 177");
-            Pump(220);lower.Tick();upper.Tick();Pump(220);
+            // Compare two points on the same flat lower surface, one under the
+            // transparent test window and one directly visible to its left.
+            cfg.Radius=0;upper.SetBackdrop(100);
+            Point inside=ClientPoint(hi,180,145),outside=ClientPoint(lo,70,215);
+            foreach(int amount in new[]{70,35}){
+                lower.SetBackdrop(amount);Pump(160);lower.Tick();upper.Tick();Pump(200);
+                Color direct=Pixel(outside),through=Pixel(inside);
+                Console.WriteLine("STACK "+amount+" direct="+direct+" through="+through);
+                Assert(Dist(direct,through)<25&&direct.B>60&&direct.G>50,"live lower opacity "+amount);
+            }
+            using(var panel=new FixturePanel()){
+                panel.StartPosition=FormStartPosition.Manual;panel.FormBorderStyle=FormBorderStyle.None;
+                panel.Bounds=new Rectangle(inside.X-60,inside.Y-50,120,100);
+                panel.BackColor=Color.Magenta;
+                panel.Show();
+                Assert(SetWindowPos(panel.Handle,upper.Handle,0,0,0,0,0x13),"place settings below upper window");
+                Pump(200);upper.Tick();Pump(180);
+                Color panelColor=Pixel(inside);
+                Console.WriteLine("STACK panel="+panelColor);
+                Assert(Dist(panelColor,Color.Magenta)<25,"panel visible through upper glass");
+                panel.Hide();Pump(180);lower.Tick();upper.Tick();Pump(180);
+                Assert(IsFixtureAt(inside,hi,upper.Handle)&&IsFixtureAt(outside,lo,lower.Handle),"unobstructed after panel hide");
+                Console.WriteLine("STACK after hide "+Pixel(inside)+" expected "+Pixel(outside));
+                Assert(Dist(Pixel(inside),Pixel(outside))<25,"hidden panel leaves no ghost");
+            }
+            lower.SetBackdrop(70);Pump(150);lower.Tick();upper.Tick();Pump(220);
+            PostMessage(lo,0x800D,(IntPtr)1,Z);Pump(300);
+            Console.WriteLine("STACK stroke "+Pixel(inside));
+            Assert(Dist(Pixel(inside),Color.Black)<45,"lower protected stroke visible through glass");
+            PostMessage(lo,0x800D,Z,Z);Pump(300);
+            Assert(Dist(Pixel(inside),Pixel(outside))<25,"lower stroke disappears live");
+            cfg.Feather=100;cfg.Tolerance=32;cfg.Shade=65;upper.RefreshColor();lower.RefreshColor();
+            cfg.Radius=4;cfg.Alpha=69;lower.SetBackdrop(69);upper.SetBackdrop(69);
+            RunStack(lower,upper,400);
+            Color below=Pixel(outside),observed=Pixel(inside);
+            int alpha=InvokeAlpha(69);
+            Color expected=Color.FromArgb(alpha+below.R*(255-alpha)/255,alpha+below.G*(255-alpha)/255,alpha+below.B*(255-alpha)/255);
+            Console.WriteLine("STACK 4px/69% expected="+expected+" observed="+observed);
+            Assert(Dist(expected,observed)<25,"4px blur over a 69% transparent lower window");
+            foreach(int radius in new[]{14,4,10,8,20}){
+                cfg.Tolerance=4;cfg.Feather=93;cfg.Shade=18;cfg.Radius=radius;
+                upper.RefreshColor();lower.RefreshColor();RunStack(lower,upper,200);
+                Color sample=Pixel(inside);
+                Console.WriteLine("STACK default edge settings "+radius+" "+sample);
+                Assert(Dist(expected,sample)<30,"stack with default edges "+radius);
+            }
+            cfg.Radius=0;cfg.Alpha=70;upper.SetBackdrop(100);lower.SetBackdrop(70);
+            Pump(180);lower.Tick();upper.Tick();Pump(200);
+            // Reversing two managed windows must not create a thumbnail cycle.
+            KeepAtFront(lo);
+            for(int i=0;i<3;i++){Pump(160);lower.Tick();upper.Tick();}
+            Pump(180);
+            Console.WriteLine("STACK reversed "+Pixel(inside)+" outside="+Pixel(outside));
+            Assert(IsFixtureAt(inside,lo,lower.Handle)&&Dist(Pixel(inside),Pixel(outside))<25,"reversed stack is live");
+            KeepAtFront(hi);
+            for(int i=0;i<3;i++){Pump(160);upper.Tick();lower.Tick();}
+            Pump(180);
+            Assert(IsFixtureAt(inside,hi,upper.Handle)&&Dist(Pixel(inside),Pixel(outside))<25,"original stack restored");
+            Console.WriteLine("STACK end "+Pixel(inside)+" outside="+Pixel(outside)+" native="+Alpha(hi)+" "+Alpha(lo));
             // Independent radius and reveal updates on actual composition.
             cfg.Radius=14;Assert(upper.Tick(),"Gaussian radius update on live scene");
             Assert(upper.SetBackdrop(100),"background reveal 100% on independent matte scene");
@@ -271,6 +388,103 @@ internal static class GlassAutoTests {
             Assert(upper.Stop()&&!upper.Tick()&&!IsWindowVisible(upper.Handle),"repeated stop / queued move cannot revive glass");
             Assert(lower.Stop()&&(Style(lo,-20)&Layer)!=0&&Alpha(lo)==177,"stop restores pre-existing layered alpha exactly");
             Assert(lower.Stop()&&Alpha(lo)==177,"repeated restore preserves native alpha");
+            KeepAtFront(hi);Pump(100);
+            var plainSettings=new Settings{Alpha=15};
+            using(var plain=new Glass(plainSettings)){
+                Assert(plain.Start(hi,255),"plain glass starts with protection off");
+                Pump(340);plain.Tick();Pump(120);
+                int ex=Style(lo,-20);R box;GetWindowRect(lo,out box);
+                bool stable=true;
+                try{
+                    SetStyle(lo,-20,ex|0x08000080);
+                    int peak=0;
+                    var start=ClientPoint(hi,175,64);
+                    using(var patch=new Bitmap(168,128))
+                    using(var g=Graphics.FromImage(patch))
+                    for(int i=0;i<16;i++){
+                        stable&=PostMessage(hi,0x800E,(IntPtr)i,Z);
+                        stable&=SetWindowPos(lo,hi,rhi.l+20+i*6,rhi.t+65,80,32,0x10);
+                        Pump(35);
+                        g.CopyFromScreen(start,Point.Empty,patch.Size);
+                        // The white fixture at 15% transmission over solid blue.
+                        for(int x=0;x<patch.Width;x+=12)for(int y=0;y<patch.Height;y+=12)
+                            peak=Math.Max(peak,Dist(patch.GetPixel(x,y),Color.FromArgb(221,225,251)));
+                        stable&=plain.Tick()&&!plain.TestHasCopy&&Alpha(hi)==InvokeAlpha(15)&&plain.TestInPlace();
+                    }
+                    Assert(peak<20,"no background patches across 2464 samples, peak RGB distance "+peak);
+                    Assert(!plain.TestCalibrated,"plain mode never samples application pixels");
+                    Assert(stable&&!plain.TestContains(lo),"continuous text refresh and moving popup keep plain glass stable");
+                    foreach(int pref in new[]{1,2,3}){
+                        PostMessage(hi,0x8011,(IntPtr)pref,Z);Pump(380);plain.Tick();
+                        Assert(pref==1?plain.TestCorner==0:plain.TestCorner>0,"live corner preference "+pref+" radius "+plain.TestCorner);
+                    }
+                    PostMessage(hi,0x8011,Z,Z);
+                    PostMessage(ground,0x8010,(IntPtr)1,Z);
+                    plainSettings.Radius=0;plainSettings.Alpha=70;plain.SetBackdrop(70);plain.Tick();Pump(180);
+                    var sample=ClientPoint(hi,185,88);
+                    int sharp=MaxStep(sample,24),worst=0;
+                    plainSettings.Radius=5;plain.Tick();Pump(150);
+                    using(var patch=new Bitmap(100,100))
+                    using(var g=Graphics.FromImage(patch)){
+                        for(int i=0;i<32;i++){
+                            int x=165+Math.Abs(90-(i*31)%180);
+                            PostMessage(hi,0x8012,(IntPtr)x,Z);
+                            plain.TestPointer=ClientPoint(hi,x,88);
+                            plain.Tick();Pump(16);
+                            g.CopyFromScreen(ClientPoint(hi,165,75),Point.Empty,patch.Size);
+                            for(int y=0;y<100;y+=3)for(int x1=1;x1<100;x1++)
+                                worst=Math.Max(worst,Dist(patch.GetPixel(x1-1,y),patch.GetPixel(x1,y)));
+                        }
+                    }
+                    Assert(sharp>350&&worst<sharp/3,"rapid pointer over stripe/text pattern: sharp step "+sharp+" peak blurred "+worst);
+                    plain.Tick();Assert(!plain.PointerMoving,"stationary pointer leaves fast mode");
+                    // Four independently sized moving circles over a fine stripe pattern.
+                    // Scan the flat pixels inside and around the animated dirty rectangles.
+                    int maxError=0,frames=0,dotAlpha=InvokeAlpha(70);
+                    using(var reference=new Bitmap(176,52))
+                    using(var patch=new Bitmap(176,52))
+                    using(var g=Graphics.FromImage(patch)){
+                        using(var initial=Graphics.FromImage(reference))
+                            initial.CopyFromScreen(ClientPoint(hi,165,53),Point.Empty,reference.Size);
+                        for(int n=1;n<=64;n++){
+                            PostMessage(hi,0x8013,(IntPtr)n,Z);
+                            Pump(25);plain.Tick();DwmFlush();
+                            g.CopyFromScreen(ClientPoint(hi,165,53),Point.Empty,patch.Size);
+                            int dark=0;
+                            for(int y=0;y<52;y+=2)for(int x=0;x<176;x+=2){
+                                var pixel=patch.GetPixel(x,y);
+                                var baseline=reference.GetPixel(x,y);
+                                // At 70% transmission a black dot replaces only the 77-level
+                                // foreground contribution, regardless of the underlying color.
+                                int delta=baseline.R-pixel.R;
+                                if(Math.Abs(delta-dotAlpha)<=2)dark++;
+                                else maxError=Math.Max(maxError,Dist(pixel,baseline));
+                            }
+                            if(dark>10)frames++;
+                        }
+                    }
+                    Assert(frames>55&&maxError<20,"stationary pointer animation frames "+frames+" peak error "+maxError);
+                    PostMessage(hi,0x8013,Z,Z);
+                    plain.SetBackdrop(100);
+                    Point tip=new Point(plain.Left+1,plain.Top+1);
+                    PostMessage(hi,0x8011,(IntPtr)1,Z);Pump(400);plain.Tick();Pump(120);
+                    Color square=Pixel(tip);
+                    PostMessage(hi,0x8011,(IntPtr)2,Z);Pump(400);plain.Tick();Pump(120);
+                    Color rounded=Pixel(tip);
+                    Assert(Dist(square,rounded)>100,"corner pixel changes with clipping: "+square+" to "+rounded);
+                    PostMessage(hi,0x8011,Z,Z);
+                    PostMessage(ground,0x8010,Z,Z);plain.TestPointer=null;
+                    plainSettings.Alpha=15;plain.SetBackdrop(15);Pump(120);
+                    plainSettings.Protect=true;plain.RefreshProtection();Pump(100);
+                    Assert(plain.TestHasCopy&&plain.TestCalibrated,"first opt-in builds foreground on demand");
+                    plainSettings.Protect=false;plain.RefreshProtection();Pump(100);
+                    Assert(!plain.TestHasCopy&&plain.Tick(),"opt-out releases full effect tree");
+                }finally{
+                    plain.Stop();
+                    SetStyle(lo,-20,ex);
+                    SetWindowPos(lo,hi,box.Bounds.X,box.Bounds.Y,box.Bounds.Width,box.Bounds.Height,0x10);
+                }
+            }
             var work=Screen.FromHandle(hi).Bounds;
             // Only change the disposable fixture to a borderless monitor-sized window, then restore.
             int origStyle=Style(hi,-16);GetWindowRect(hi,out rhi);
@@ -300,15 +514,49 @@ internal static class GlassAutoTests {
         Pure();
         if(args.Length==0||args[0]!="--pure"){
             using(var host=new HostForm())CheckShellStyle(host,"tray host",false);
-            var app=new Host();
+            string path=@"Software\WinGlassTest-"+Guid.NewGuid().ToString("N");
+            try{
+            var app=new Host(path);
             var flags=BindingFlags.Instance|BindingFlags.NonPublic;
             typeof(Host).GetMethod("CreatePanel",flags).Invoke(app,null);
             using(var panel=(Form)typeof(Host).GetField("panel",flags).GetValue(app)){
                 Assert(!panel.Visible,"settings start hidden");
                 panel.Show();CheckShellStyle(panel,"settings",false);
+                var sliders=new List<TrackBar>();CheckBox toggle=null;ComboBox mode=null;
+                foreach(Control c in panel.Controls){
+                    if(c is TrackBar)sliders.Add((TrackBar)c);
+                    if(c is CheckBox)toggle=(CheckBox)c;
+                    if(c is ComboBox)mode=(ComboBox)c;
+                }
+                int height=panel.Height;
+                Assert(!toggle.Checked&&toggle.Text.Contains("实验性")&&sliders.FindAll(x=>x.Visible).Count==2,"compact panel");
+                toggle.Checked=true;
+                Assert(panel.Height>height&&sliders.TrueForAll(x=>x.Visible)&&sliders[4].Bottom<panel.ClientSize.Height,"expand protection controls");
+                mode.SelectedIndex=3;
+                int[] values={11,28,32,60,40};
+                for(int i=0;i<5;i++)sliders[i].Value=values[i];
+                toggle.Checked=false;
+                Assert(panel.Height==height&&sliders.FindAll(x=>x.Visible).Count==2&&Settings.Load(path).Shade==40,"collapse retains values");
+                toggle.Checked=true;
                 panel.Close();Assert(!panel.Visible&&!panel.IsDisposed,"settings close to tray");
                 panel.Show();CheckShellStyle(panel,"reopened settings",false);
             }
+            var reopened=new Host(path);
+            typeof(Host).GetMethod("CreatePanel",flags).Invoke(reopened,null);
+            using(var panel=(Form)typeof(Host).GetField("panel",flags).GetValue(reopened)){
+                panel.Show();
+                var actual=new List<int>();
+                foreach(Control c in panel.Controls){
+                    if(c is TrackBar&&c.Visible)actual.Add(((TrackBar)c).Value);
+                    if(c is ComboBox)Assert(((ComboBox)c).SelectedIndex==3,"saved mode");
+                    if(c is CheckBox)Assert(((CheckBox)c).Checked,"saved protection");
+                }
+                Assert(string.Join(",",actual)=="11,28,32,60,40","restore all sliders in new host");
+            }
+            using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(path))
+                key.SetValue("AppearanceV1",new byte[]{255,0,0,0,0,0,0});
+            Assert(Settings.Load(path).Radius==5,"invalid saved data falls back to defaults");
+            }finally{Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(path,false);}
         }
         if(args.Length==0||args[0]!="--pure")Runtime(args.Length>0&&args[0]=="--fixture-compositor",args.Length==0||Array.IndexOf(args,"--require-pixels")>=0);
         if(args.Length==0||args[0]!="--pure")Console.WriteLine("PIXEL ACCEPTANCE: "+(pixelsVerified?"EXECUTED - see assertions":"NOT VERIFIED"));

@@ -2,7 +2,7 @@
 // Event-driven window discovery with bounded polling and short readiness retry.
 // Restore Flow's independent live backdrop + foreground matte composition.
 // Owns and restores only targeted opacity; keeps failed restorations pending.
-// Lower managed applications use their original alpha in the live backdrop.
+// Preserve the visible opacity and glass layers of windows below the target.
 // csc /platform:x64 /target:winexe /optimize+ /codepage:65001 GlassAuto.cs
 // The live lower scene and foreground are independent visual groups.
 // A local foreground matte preserves contrast for text and icons.
@@ -16,12 +16,39 @@ using System.Diagnostics;
 using Microsoft.Win32;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyVersion("2.0.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.0.2.0")]
+[assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
+[assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
+
+static class Release { internal const string Version="2.0.6"; }
 
 sealed class Settings {
-    public int Radius=8, Alpha=45, Tolerance=4, Feather=93, Shade=18, Mode=0;
-    public bool Protect=true;
+    public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
+    public bool Protect;
+    const string ValueName="AppearanceV1";
+
+    internal static Settings Load(string path){
+        try{
+            using(var key=Registry.CurrentUser.OpenSubKey(path)){
+                var b=key==null?null:key.GetValue(ValueName) as byte[];
+                if(b!=null&&b.Length==7&&b[0]<=48&&b[1]<=100&&b[2]<=32&&
+                   b[3]<=100&&b[4]<=65&&b[5]<=3&&b[6]<=1)
+                    return new Settings{Radius=b[0],Alpha=b[1],Tolerance=b[2],
+                        Feather=b[3],Shade=b[4],Mode=b[5],Protect=b[6]==1};
+            }
+        }catch(Exception ex){Debug.WriteLine(ex);}
+        return new Settings();
+    }
+
+    internal bool Save(string path){
+        try{
+            // Keep all seven bounded values together in one per-user update.
+            byte[] data={(byte)Radius,(byte)Alpha,(byte)Tolerance,(byte)Feather,
+                         (byte)Shade,(byte)Mode,(byte)(Protect?1:0)};
+            using(var key=Registry.CurrentUser.CreateSubKey(path))
+                key.SetValue(ValueName,data,RegistryValueKind.Binary);
+            return true;
+        }catch(Exception ex){Debug.WriteLine(ex);return false;}
+    }
 }
 
 // Apply before the first HWND is created. WinForms otherwise requests
@@ -66,7 +93,7 @@ class Glass : TrayForm {
 
     // Win11 compositor interop, x64 only. Select the fill once, then DWM does the per-frame work.
     // The live stack has two parts: the blurred lower windows, then an aligned copy
-    // of the selected window masked by color and neighborhood density. Where the copy
+    // of the selected window weighted by per-pixel contrast. Where the copy
     // is opaque, blending the actual window over it reproduces the same foreground.
     [DllImport("dcomp.dll")] static extern int DCompositionCreateDevice3(IntPtr rendering, ref Guid iid,out IntPtr device);
     [DllImport("dwmapi.dll",EntryPoint="#147")] static extern int MakeWindow(IntPtr dest,IntPtr src,int flags,ref Thumb props,IntPtr device,out IntPtr visual,out IntPtr thumbnail);
@@ -96,7 +123,85 @@ class Glass : TrayForm {
     }
     static readonly IntPtr Z=IntPtr.Zero;
     static readonly uint selfPid=(uint)Process.GetCurrentProcess().Id;
-    IntPtr device,d3,output,root,blur;
+    IntPtr device,d3,output,root,blur,alternate,viewport,clip;
+    [DllImport("user32")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32")] static extern bool GetCursorPos(out Point point);
+    [DllImport("user32")] static extern int GetWindowRgn(IntPtr h,IntPtr region);
+    [DllImport("user32")] static extern int SetWindowRgn(IntPtr h,IntPtr region,bool redraw);
+    [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int l,int t,int r,int b);
+    [DllImport("gdi32")] static extern int OffsetRgn(IntPtr region,int x,int y);
+    [DllImport("gdi32")] static extern bool EqualRgn(IntPtr a,IntPtr b);
+    [DllImport("gdi32")] static extern bool DeleteObject(IntPtr h);
+    int corner=-1;
+    bool customRegion;
+    long nextShape;
+    Point previousPointer;
+    bool alternateActive;
+    internal bool PointerMoving{get;private set;}
+    internal static int Corner(int pref,int style,bool square,uint dpi){
+        if(square||pref==1||(pref==0&&(style&0x00C40000)==0))return 0;
+        return (int)Math.Round((pref==3?4:8)*(dpi==0?96:dpi)/96.0);
+    }
+    bool SyncRegion(Rectangle b){
+        // Explicit app regions use window coordinates, including invisible resize margins.
+        IntPtr region=CreateRectRgn(0,0,0,0);
+        if(region==Z)return customRegion;
+        try{
+            Rect wr;
+            if(GetWindowRgn(target,region)>1&&GetWindowRect(target,out wr)){
+                OffsetRgn(region,wr.l-b.Left,wr.t-b.Top);
+                if(customRegion){
+                    IntPtr current=CreateRectRgn(0,0,0,0);
+                    try{if(current!=Z&&GetWindowRgn(Handle,current)>1&&EqualRgn(current,region))return true;}
+                    finally{if(current!=Z)DeleteObject(current);}
+                }
+                if(SetWindowRgn(Handle,region,true)!=0){region=Z;customRegion=true;}
+            }else if(customRegion&&SetWindowRgn(Handle,Z,true)!=0)customRegion=false;
+            return customRegion;
+        }finally{if(region!=Z)DeleteObject(region);}
+    }
+    bool SyncShape(Rectangle b){
+        int pref;
+        if(Attr(target,33,out pref,4)!=0)pref=1;
+        var work=Screen.FromRectangle(b).WorkingArea;
+        bool snapped=(Math.Abs(work.Top-b.Top)<=1&&Math.Abs(work.Bottom-b.Bottom)<=1)||
+                     (Math.Abs(work.Left-b.Left)<=1&&Math.Abs(work.Right-b.Right)<=1);
+        bool custom=SyncRegion(b);
+        int radius=Corner(pref,Style(target,-16),custom||IsZoomed(target)||snapped,GetDpiForWindow(target));
+        if(radius==corner&&b.Size==last.Size)return false;
+        // IDCompositionRectangleClip is in local coordinates, outside the blur.
+        Check(Call<WithFloat>(clip,4)(clip,0),"Clip left");
+        Check(Call<WithFloat>(clip,6)(clip,0),"Clip top");
+        Check(Call<WithFloat>(clip,8)(clip,b.Width),"Clip right");
+        Check(Call<WithFloat>(clip,10)(clip,b.Height),"Clip bottom");
+        for(int slot=12;slot<=26;slot+=2)
+            Check(Call<WithFloat>(clip,slot)(clip,radius),"Corner radius");
+        corner=radius;
+        return true;
+    }
+    long nextRefresh;
+    bool RefreshBackdrop(Rectangle b,bool sceneChanged){
+        Point point;
+#if WIN_GLASS_TEST
+        if(TestPointer.HasValue)point=TestPointer.Value;
+        else
+#endif
+        if(!GetCursorPos(out point))point=previousPointer;
+        bool wasMoving=PointerMoving;
+        PointerMoving=point!=previousPointer&&b.Contains(point);
+        previousPointer=point;
+        // Local animation invalidations can leave stale tiles even with a stationary
+        // pointer. Refresh on the existing timer, never on every location callback.
+        long now=clock.ElapsedMilliseconds;
+        // A new scene or sigma already invalidates the input. Do not swap its
+        // filter in the same transaction as a lower layer's opacity change.
+        if(!PointerMoving&&!wasMoving&&(sceneChanged||now<nextRefresh))return false;
+        nextRefresh=now+24;
+        alternateActive=!alternateActive;
+        Check(Call<WithPtr>(root,10)(root,alternateActive?alternate:blur),"Refresh Gaussian");
+        return true;
+    }
     Rectangle last;
     int lastRadius=-1;
     void Commit(){Check(Call<Method>(device,3)(device),"Commit");}
@@ -104,9 +209,10 @@ class Glass : TrayForm {
         if(hook!=Z){UnhookWinEvent(hook);hook=Z;}
         foreach(var layer in layers)layer.Free();
         layers.Clear();hasWE=false;
-        FreeForeground();Drop(ref root);Drop(ref blur);
+        FreeForeground();Drop(ref viewport);Drop(ref clip);Drop(ref root);Drop(ref blur);Drop(ref alternate);
+        alternateActive=false;PointerMoving=false;corner=-1;nextShape=0;nextRefresh=0;
         Drop(ref output);Drop(ref d3);Drop(ref device);
-        last=Rectangle.Empty;lastRadius=-1;
+        last=Rectangle.Empty;lastRadius=-1;calibrated=false;depth=0;
     }
     void BeginScene(){
         Guid desktop=new Guid("5f4633fe-1e08-4cb8-8c75-ce24333f5602"),effects=new Guid("0987cb06-f916-48bf-8d35-ce7641781bd9");
@@ -116,8 +222,15 @@ class Glass : TrayForm {
         Check(Call<Create>(device,6)(device,out root),"Visual");
         Check(Call<Create>(d3,24)(d3,out blur),"Gaussian");
         Check(Call<WithInt>(blur,6)(blur,1),"Border");
+        Check(Call<Create>(d3,24)(d3,out alternate),"Gaussian refresh");
+        Check(Call<WithInt>(alternate,6)(alternate,1),"Border");
         Check(Call<WithPtr>(root,10)(root,blur),"Effect");
-        BuildForeground();
+        Check(Call<Create>(device,6)(device,out viewport),"Window viewport");
+        Check(Call<Create>(device,22)(device,out clip),"Window clip");
+        Check(Call<WithPtr>(viewport,13)(viewport,clip),"Window corners");
+        Check(Call<WithPtr>(output,3)(output,viewport),"Root");
+        if(cfg.Protect)BuildForeground();
+        else Check(Call<Add>(viewport,16)(viewport,root,1,Z),"Backdrop only");
     }
 
     [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")] static extern int Attr(IntPtr h,int attr,out int value,int size);
@@ -142,6 +255,7 @@ class Glass : TrayForm {
         public Rectangle bounds;
         public byte opacity;
         public bool wallpaper;
+        public Glass glass;
         public uint pid;
         public void Free(){Unreg(ref token);Drop(ref visual);}
     }
@@ -156,45 +270,94 @@ class Glass : TrayForm {
         }
         return false;
     }
+    // Only pair an overlay with its own immediately preceding target. During a
+    // Z-order reversal an old dependency can survive until the next rescan.
+    bool DependsOn(Glass other,HashSet<Glass> seen){
+        if(this==other)return true;
+        if(!seen.Add(this))return false;
+        foreach(var layer in layers)
+            if(layer.glass!=null&&layer.glass.DependsOn(other,seen))return true;
+        return false;
+    }
+    // Input UI belongs to Windows. Never mirror a transient helper as content
+    // or keep pushing the glass past it while the pointer/caret moves.
+    internal static bool IsHelperClass(string cls,int ex){
+        switch(cls){
+            case "IME":case "MSCTFIME UI":case "CiceroUIWndFrame":
+            case "CandidateWindow":case "CompositionWindow":case "Microsoft.IME.UIManager.CandidateWindow":
+            case "DragImage":case "SysDragImage":case "OleDragWindowClass":
+            case "ThumbnailDeviceHelperWnd":case "NarratorHelperWindow":case "EdgeUiInputTopWndClass":
+            case "Tao Thread Event Target":case "SysShadow":case "tooltips_class32":case "#32768":
+                return true;
+        }
+        return (ex&0x08000000)!=0&&(ex&(0x80|0x20))!=0;
+    }
+    static bool InputHelper(IntPtr h,string cls){
+        if(IsHelperClass(cls,Style(h,-20)))return true;
+        // Other CoreWindows (including Settings) must still appear behind glass.
+        if(cls!="Windows.UI.Core.CoreWindow"&&cls!="Windows.UI.Composition.DesktopWindowContentBridge")return false;
+        uint id;GetWindowThreadProcessId(h,out id);
+        try{
+            using(var process=Process.GetProcessById((int)id)){
+                var name=process.ProcessName;
+                return name=="TextInputHost"||name=="ChsIME"||name=="InputApp";
+            }
+        }catch(ArgumentException){return true;}
+        catch(InvalidOperationException){return true;}
+        catch(System.ComponentModel.Win32Exception){return false;}
+    }
+    bool InPlace(){
+        IntPtr w=GetWindow(target,2);
+        for(int i=0;i<64&&w!=Z;i++,w=GetWindow(w,2)){
+            if(w==Handle)return true;
+            if(!IsWindowVisible(w)||IsIconic(w))continue;
+            uint pid;GetWindowThreadProcessId(w,out pid);
+            if(pid==selfPid||!InputHelper(w,ClassOf(w)))return false;
+        }
+        return false;
+    }
     bool SyncLayers(){
         // Traverse from the selected window down, stopping at the live desktop.
         // DWM updates each visual on its own. The scan only manages geometry and Z-order.
         var next=new List<Surface>();
-        bool changed=false,foundWE=false;
+        bool changed=false,moved=false,foundWE=false;
         IntPtr w=GetWindow(target,2);
         int limit=2048;
         while(w!=Z && --limit>0){
             IntPtr below=GetWindow(w,2);
             Rect wr;
             uint id=0;GetWindowThreadProcessId(w,out id);
-            // Other windows used as glass backdrops by this process must never become layers.
-            if(w!=Handle && w!=target && id!=selfPid && IsWindowVisible(w)&&!IsIconic(w)&&
+            TrayForm local=id==selfPid?Control.FromHandle(w) as TrayForm:null;
+            Glass glass=local as Glass;
+            bool includeLocal=local!=null&&!(local is HostForm)&&
+                (glass==null||(glass!=this&&!glass.Stopping&&glass.Same()&&
+                    glass.InPlace()&&next.Exists(x=>x.hwnd==glass.target)&&
+                    !glass.DependsOn(this,new HashSet<Glass>())));
+            if(w!=Handle && w!=target && (id!=selfPid||includeLocal) && IsWindowVisible(w)&&!IsIconic(w)&&
                GetWindowRect(w,out wr)&&wr.r>wr.l&&wr.b>wr.t&&!Cloaked(w)&&!ProtectedWindow(w)){
                 string cls=ClassOf(w);
                 bool worker=cls=="WorkerW",shell=cls=="Progman";
                 bool wallpaper=(worker||shell)&&HasWallpaperEngine(w);
                 bool icons=worker&&!wallpaper&&FindWindowEx(w,Z,"SHELLDLL_DefView",null)!=Z;
-                if(!icons && cls!="SysShadow" && cls!="tooltips_class32" && cls!="#32768"){
+                if(!icons&&(includeLocal||worker||shell||!InputHelper(w,cls))){
                     Rectangle rect=Rectangle.FromLTRB(wr.l,wr.t,wr.r,wr.b);
                     byte opacity=255;int key,flags;byte a;
-                    if(!OriginalBackdropAlpha(w,id,out opacity)){
-                        if((Style(w,-20)&Layer)!=0 && GetLayeredWindowAttributes(w,out key,out a,out flags)&&(flags&2)!=0)opacity=a;
-                        else opacity=255;
-                    }
+                    // Original alpha is only for restoring the target on detach.
+                    if((Style(w,-20)&Layer)!=0 && GetLayeredWindowAttributes(w,out key,out a,out flags)&&(flags&2)!=0)opacity=a;
                     Surface surface=null;
-                    foreach(var entry in layers)if(entry.hwnd==w&&entry.pid==id&&entry.bounds.Size==rect.Size&&entry.opacity==opacity&&entry.wallpaper==wallpaper){surface=entry;break;}
+                    foreach(var entry in layers)if(entry.hwnd==w&&entry.glass==glass&&entry.pid==id&&entry.bounds.Size==rect.Size&&entry.opacity==opacity&&entry.wallpaper==wallpaper){surface=entry;break;}
                     if(surface==null && opacity>0){
                         var box=new Rect{r=rect.Width,b=rect.Height};
                         var p=new Thumb{flags=31|0x4000000,dest=box,src=box,alpha=opacity,visible=1};
                         IntPtr visual,token;
                         int hr=MakeWindow(Handle,w,wallpaper||shell?2:0,ref p,device,out visual,out token);
                         if(hr>=0 && visual!=Z){
-                            surface=new Surface{hwnd=w,visual=visual,token=token,opacity=opacity,pid=id,wallpaper=wallpaper};
+                            surface=new Surface{hwnd=w,glass=glass,visual=visual,token=token,opacity=opacity,pid=id,wallpaper=wallpaper};
                             layers.Add(surface);changed=true;
                         }
                     }
                     if(surface!=null && !next.Contains(surface)){
-                        if(surface.bounds!=rect){Place(surface.visual,rect.X,rect.Y);surface.bounds=rect;changed=true;}
+                        if(surface.bounds!=rect){Place(surface.visual,rect.X,rect.Y);surface.bounds=rect;moved=true;}
                         next.Add(surface);
                         if(wallpaper){foundWE=true;break;}
                         if(shell)break;
@@ -207,6 +370,7 @@ class Glass : TrayForm {
         if(next.Count!=layers.Count)changed=true;
         if(!changed)for(int i=0;i<layers.Count;i++)if(next[i]!=layers[i]){changed=true;break;}
         if(changed){
+            depth=0;foreach(var layer in next)if(layer.glass!=null)depth++;
             Check(Call<Method>(root,18)(root),"RemoveAll");
             foreach(var old in layers)if(!next.Contains(old))old.Free();
             layers.Clear();layers.AddRange(next);
@@ -219,7 +383,7 @@ class Glass : TrayForm {
             }
             hasWE=foundWE;
         }
-        return changed;
+        return changed||moved;
     }
     bool Follow(){
         if(stopping)return false;
@@ -230,7 +394,7 @@ class Glass : TrayForm {
             if(!Same()||!IsWindowVisible(target)||IsIconic(target)||Cloaked(target)||ProtectedWindow(target)||
                 DwmGetWindowAttribute(target,9,out r,16)!=0||r.r<=r.l||r.b<=r.t)return false;
             var b=Rectangle.FromLTRB(r.l,r.t,r.r,r.b);
-            bool order=GetWindow(target,2)!=Handle;
+            bool order=!InPlace();
             bool shown=IsWindowVisible(Handle);
             bool move=last!=b||order||!shown;
             int options=0x210 | (shown?0:0x40) | (order?0:4) | (last.Size==b.Size?1:0);
@@ -240,12 +404,24 @@ class Glass : TrayForm {
             if(device==Z)BeginScene();
             int radius=cfg.Radius;
             bool dirty=move||radius!=lastRadius;
-            if(move){Place(root,-b.X,-b.Y);UpdateImage(b);}
-            if(radius!=lastRadius)Check(Call<WithFloat>(blur,5)(blur,radius),"Sigma");
+            if(move){Place(root,-b.X,-b.Y);if(container!=Z)UpdateImage(b);}
+            int priorDepth=depth;
             if(order||clock.ElapsedMilliseconds>=nextScan||layers.Count==0){
                 dirty|=SyncLayers();
                 nextScan=clock.ElapsedMilliseconds+125;
             }
+            if(radius!=lastRadius||depth!=priorDepth){
+                if(depth!=priorDepth)UpdateShadowRadius();
+                float sigma=radius==0?0f:radius+Math.Min(depth,6)*.04f;
+                Check(Call<WithFloat>(blur,5)(blur,sigma),"Sigma");
+                Check(Call<WithFloat>(alternate,5)(alternate,sigma),"Refresh sigma");
+            }
+            if(move||clock.ElapsedMilliseconds>=nextShape){
+                dirty|=SyncShape(b);
+                nextShape=clock.ElapsedMilliseconds+350;
+            }
+            if(radius>0&&cfg.Alpha>0)dirty|=RefreshBackdrop(b,dirty);
+            else PointerMoving=false;
             if(move&&shown&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
             if(dirty)Commit();
             last=b;lastRadius=radius;
@@ -253,15 +429,15 @@ class Glass : TrayForm {
         }finally{syncing=false;}
     }
 
-    IntPtr stack,face,faceId,container,curve,mask,source,composite;
+    IntPtr stack,face,faceId,container,source,composite;
     delegate int SetMatrix(IntPtr self,[In]float[] m);
     delegate int SetTable(IntPtr self,[In]float[] values,int count);
     delegate int Input(IntPtr self,int index,IntPtr other,int flags);
-    IntPtr rim,solid,details,density,filled,joined,edgeCurve,edgeMask,matte,clean,soft,shadow;
+    IntPtr edgeCurve,edgeMask,matte,clean,soft,shadow;
     IntPtr localBound,localBase,difference,localMatte;
     bool textured=false;int treatment=0;
     Color mainColor;
-    bool attachedCopy,strokeAttached;
+    bool calibrated,strokeAttached;
     IntPtr Effect(int slot){
         IntPtr fx;
         Check(Call<Create>(d3,slot)(d3,out fx),"Create effect "+slot);
@@ -276,22 +452,15 @@ class Glass : TrayForm {
     }
     void BuildForeground(){
         Check(Call<Create>(device,6)(device,out stack),"Stack");
-        Check(Call<WithPtr>(output,3)(output,stack),"Root");
+        Check(Call<Method>(viewport,18)(viewport),"Detach backdrop");
+        Check(Call<Add>(viewport,16)(viewport,stack,1,Z),"Protected viewport");
         Check(Call<Add>(stack,16)(stack,root,1,Z),"Background");
         Check(Call<Create>(device,6)(device,out container),"Text group");
+
         Check(Call<Add>(stack,16)(stack,container,1,root),"Text");
-        attachedCopy=true;
         Check(Call<Create>(device,6)(device,out strokes),"Stroke group");
-        // Coverage from color contrast. Smooth only the estimate of interior density.
+        // Only individual foreground edges contribute. Never grow or fill regions.
         source=Effect(26);
-        curve=Effect(32);mask=Effect(26);In(mask,0,curve);
-        Matrix(mask,0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,0, 0,0,0,0);
-        density=Effect(24);
-        Check(Call<WithFloat>(density,5)(density,4f),"Neighborhood");
-        Check(Call<WithInt>(density,6)(density,1),"Border");
-        In(density,0,mask);
-        filled=Effect(26);In(filled,0,density);
-        Matrix(filled,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,6, 0,0,0,-4.2f);
         edgeCurve=Effect(32);edgeMask=Effect(26);In(edgeMask,0,edgeCurve);
         Matrix(edgeMask,0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,0, 0,0,0,0);
         // Ramp the extra copy from zero at 2/3 coverage to full at 1.
@@ -301,16 +470,8 @@ class Glass : TrayForm {
         ink=Effect(33);In(ink,0,source);In(ink,1,coverage);
         Check(Call<WithInt>(ink,4)(ink,2),"Stroke clip");
         Check(Call<WithPtr>(strokes,10)(strokes,ink),"Stroke effect");
-        // Preserve opaque foreground detail up to its edge. Restrict support to foreground pixels
-        // so blurred mask values cannot paint the old background into counters.
-        rim=Effect(26);In(rim,0,density);
-        Matrix(rim,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,4.8f, 0,0,0,-1.53f);
-        solid=Effect(33);In(solid,0,rim);In(solid,1,mask);
-        Check(Call<WithInt>(solid,4)(solid,2),"Interior clip");
-        details=Effect(33);In(details,0,solid);In(details,1,edgeMask);
-        joined=Effect(33);In(joined,0,filled);In(joined,1,details);
         // C = a F + (1-a) B. Remove the old matte in premultiplied RGBA.
-        matte=Effect(26);In(matte,0,joined);
+        matte=Effect(26);In(matte,0,edgeMask);
         clean=Effect(35);In(clean,0,source);In(clean,1,matte);
         Check(Call<SetMatrix>(clean,4)(clean,new float[]{0,1,-1,0}),"Remove matte");
         Check(Call<WithInt>(clean,5)(clean,1),"Clamp RGB");
@@ -325,33 +486,36 @@ class Glass : TrayForm {
         In(difference,0,source);In(difference,1,localBound);
         localMatte=Effect(33);
         Check(Call<WithInt>(localMatte,4)(localMatte,5),"Exclude content");
-        In(localMatte,0,localBound);In(localMatte,1,joined);
-        soft=Effect(24);In(soft,0,joined);
-        Check(Call<WithFloat>(soft,5)(soft,1.65f),"Soft shadow");
+        In(localMatte,0,localBound);In(localMatte,1,edgeMask);
+        soft=Effect(24);In(soft,0,edgeMask);
+
         Check(Call<WithInt>(soft,6)(soft,1),"Border");
         shadow=Effect(26);In(shadow,0,soft);
         composite=Effect(33);In(composite,0,shadow);In(composite,1,clean);
     }
+    void UpdateShadowRadius(){
+        if(soft!=Z)Check(Call<WithFloat>(soft,5)(soft,1.65f+Math.Min(depth,6)*.04f),"Soft shadow");
+    }
     void Key(Color bg){
         mainColor=bg;
         Check(Call<WithInt>(localBound,4)(localBound,treatment==3?3:2),"Local polarity");
-        In(curve,0,textured?difference:source);
         In(edgeCurve,0,textured?difference:source);
         In(clean,1,textured?localMatte:matte);
         int[] rgb=textured?new int[]{0,0,0}:new int[]{bg.R,bg.G,bg.B};
         for(int k=0;k<3;k++){
-            float[] values=new float[256],edge=new float[256];
-            for(int j=0;j<values.Length;j++){
+            float[] edge=new float[256];
+            for(int j=0;j<edge.Length;j++){
                 float delta=Math.Abs(j-rgb[k]);
                 float d=Math.Max(0,delta-cfg.Tolerance)/(textured?36f:cfg.Tolerance==0?1f:6f);
-                values[j]=Math.Min(1,d*d);
+                float weight=Math.Min(1,d*d);
                 float span=textured?138:(j>=rgb[k]?255-rgb[k]:rgb[k]);
                 float peak=Math.Max(2,span*cfg.Feather/100f);
-                edge[j]=cfg.Feather==0?values[j]:Math.Min(1,delta/(peak*3))*values[j];
+                edge[j]=cfg.Feather==0?weight:Math.Min(1,delta/(peak*3))*weight;
             }
-            Check(Call<SetTable>(curve,4+k)(curve,values,256),"Table");
             Check(Call<SetTable>(edgeCurve,4+k)(edgeCurve,edge,256),"Soft coverage");
         }
+        // Separate shadow kernels in nested live windows as well as the scene blurs.
+        UpdateShadowRadius();
         Matrix(matte,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,-1, bg.R/255f,bg.G/255f,bg.B/255f,1);
         Matrix(shadow,0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,cfg.Shade/100f, 0,0,0,0);
     }
@@ -394,13 +558,11 @@ class Glass : TrayForm {
     void FreeForeground(){
         Unreg(ref strokeId);Drop(ref strokeFace);Drop(ref ink);Drop(ref coverage);Drop(ref strokes);
         strokeAttached=false;
-        attachedCopy=false;
+        frame=Size.Empty;
         Drop(ref localMatte);Drop(ref difference);Drop(ref localBase);Drop(ref localBound);
-        Drop(ref rim);Drop(ref solid);Drop(ref details);
         Drop(ref shadow);Drop(ref soft);Drop(ref clean);Drop(ref matte);
         Drop(ref edgeCurve);Drop(ref edgeMask);
-        Drop(ref density);Drop(ref filled);Drop(ref joined);
-        Unreg(ref faceId);Drop(ref face);Drop(ref source);Drop(ref mask);Drop(ref curve);
+        Unreg(ref faceId);Drop(ref face);Drop(ref source);
         Drop(ref composite);Drop(ref container);Drop(ref stack);
     }
 
@@ -427,22 +589,15 @@ class Glass : TrayForm {
         return stats;
     }
 
-    Color SampleBackground(Point? picked){
+    Color SampleBackground(){
         Rect client;
         Point origin=Point.Empty;
         if(!GetClientRect(target,out client)||!ClientToScreen(target,ref origin))throw new Exception("无法定位应用内容");
         var bounds=Rectangle.Intersect(new Rectangle(origin.X,origin.Y,client.r,client.b),SystemInformation.VirtualScreen);
-        if(picked.HasValue){
-            Point point=picked.Value;
-            if(!bounds.Contains(point)||GetAncestor(WindowFromPoint(point),2)!=target)
-                throw new Exception("请把鼠标放在目标窗口内的空白处。");
-            bounds=new Rectangle(point.X,point.Y,1,1);
-        }
         if(bounds.IsEmpty||bounds.Width<=0||bounds.Height<=0||ProtectedWindow(target))throw new Exception("无法选取窗口底色");
         // Only the most frequent flat fill is retained. Ignore other windows covering the client.
         using(var pixels=new Bitmap(bounds.Width,bounds.Height)){
             using(var dc=Graphics.FromImage(pixels))dc.CopyFromScreen(bounds.Location,Point.Empty,bounds.Size);
-            if(picked.HasValue)return pixels.GetPixel(0,0);
             // The usual newly opened flat app can be classified with far fewer hit tests.
             // Only accept a coarse sample when visible coverage and dominant flat color
             // are both overwhelming; other apps retain the original detailed scan.
@@ -458,11 +613,6 @@ class Glass : TrayForm {
         }
     }
     void SetProtection(){
-        if(attachedCopy!=cfg.Protect){
-            if(cfg.Protect)Check(Call<Add>(stack,16)(stack,container,1,root),"Protect");
-            else Check(Call<WithPtr>(stack,17)(stack,container),"Unprotect");
-            attachedCopy=cfg.Protect;
-        }
         bool needStrokes=cfg.Protect&&!textured;
         if(needStrokes!=strokeAttached){
             UpdateStrokes(needStrokes?frame:Size.Empty);
@@ -476,19 +626,18 @@ class Glass : TrayForm {
         // Sample while the target still shows its real pixels, before changing native opacity.
         DwmFlush();
         treatment=cfg.Mode;
-        if(treatment==0&&ClassOf(target)=="OrpheusBrowserHost")treatment=2;
         textured=treatment>=2;
 #if WIN_GLASS_TEST
         if(testColor.HasValue){
             mainColor=testColor.Value;flatShare=1;meanLuma=(mainColor.R*3+mainColor.G*6+mainColor.B)/10.0;
         }else
 #endif
-        mainColor=SampleBackground(null);
+        mainColor=SampleBackground();
+        calibrated=true;
         ConfigureMode(true);
     }
     void ConfigureMode(bool initial){
         treatment=cfg.Mode;
-        if(treatment==0&&ClassOf(target)=="OrpheusBrowserHost")treatment=2;
         textured=treatment>=2;
         if(treatment==0&&flatShare<.09){
             treatment=meanLuma>145?3:2;
@@ -503,6 +652,10 @@ class Glass : TrayForm {
         SetProtection();
         if(!initial)ApplyModeAlpha();
     }
+    // Keep the lower window's original blur. On this DWM compositor, matching
+    // stacked blur kernels can drop an intermediate surface. Separate them
+    // by a fraction of a pixel; a zero radius must remain exactly zero.
+    int depth;
     void ApplyModeAlpha(){
         if(stopping||!Same())return;
         if(revealStart<0&&!Apply(NativeAlpha(cfg.Alpha)))throw new Exception("无法设置窗口透明度");
@@ -511,23 +664,9 @@ class Glass : TrayForm {
     const int Layer=0x80000;
     // Alpha zero makes a layered window click-through. Keep the native hit target alive.
     static int NativeAlpha(int percent){return Math.Max(2,255-Math.Max(0,Math.Min(100,percent))*255/100);}
-    sealed class ManagedAlpha{public uint Pid,Thread;public byte Alpha;}
-    static readonly Dictionary<IntPtr,ManagedAlpha> managedAlpha=new Dictionary<IntPtr,ManagedAlpha>();
-    static bool OriginalBackdropAlpha(IntPtr h,uint pid,out byte alpha){
-        alpha=255;ManagedAlpha value;
-        if(!managedAlpha.TryGetValue(h,out value))return false;
-        uint actual;uint thread=GetWindowThreadProcessId(h,out actual);
-        if(thread==0||pid!=actual||value.Pid!=actual||value.Thread!=thread){managedAlpha.Remove(h);return false;}
-        alpha=value.Alpha;return true;
-    }
     IntPtr target; uint owner,ownerThread; bool hadLayer,owned,mutationAttempted,stopping;
     byte origAlpha=255; int origKey,origFlags;
     bool Same(){uint p;return target!=Z&&GetWindowThreadProcessId(target,out p)==ownerThread&&ownerThread!=0&&p==owner;}
-    void RememberAlpha(){managedAlpha[target]=new ManagedAlpha{Pid=owner,Thread=ownerThread,Alpha=hadLayer?origAlpha:(byte)255};}
-    void ForgetAlpha(){
-        ManagedAlpha record;
-        if(managedAlpha.TryGetValue(target,out record)&&record.Pid==owner&&record.Thread==ownerThread)managedAlpha.Remove(target);
-    }
     bool RestoreTarget(){
         if(!mutationAttempted||!Same())return true;
 #if WIN_GLASS_TEST
@@ -555,14 +694,13 @@ class Glass : TrayForm {
         try{restored=RestoreTarget();}catch{}
         if(!restored)return false;
         revealStart=-1;
-        ForgetAlpha();
         if(IsHandleCreated)ShowWindow(Handle,0);
         try{Shutdown();}catch{}
         hadLayer=false;owned=false;mutationAttempted=false;target=Z;owner=ownerThread=0;queued=false;
         return true;
     }
     bool Attach(IntPtr h,int opacity){
-        if(!ReleaseTarget()||h==IntPtr.Zero||h==GetShellWindow()||ClassOf(h)=="WorkerW"||ClassOf(h)=="Progman"||ProtectedWindow(h)||(Style(h,-20)&(8|0x80))!=0)return false;
+        if(!ReleaseTarget()||h==IntPtr.Zero||h==GetShellWindow()||ClassOf(h)=="WorkerW"||ClassOf(h)=="Progman"||InputHelper(h,ClassOf(h))||ProtectedWindow(h)||(Style(h,-20)&(8|0x80))!=0)return false;
         int ex=Style(h,-20);
         hadLayer=(ex&Layer)!=0;
         int k=0,f=0;byte a=255;
@@ -578,12 +716,12 @@ class Glass : TrayForm {
 #if WIN_GLASS_TEST
         TestSceneMs=timing.ElapsedMilliseconds;timing.Restart();
 #endif
-        Calibrate();
+        if(cfg.Protect)Calibrate();
 #if WIN_GLASS_TEST
         TestCalibrationMs=timing.ElapsedMilliseconds;timing.Restart();
 #endif
         if(!Same()){ReleaseTarget();return false;}
-        mutationAttempted=true;RememberAlpha();
+        mutationAttempted=true;
         if(!hadLayer){
             // Preserve any style bits that changed since the calibration sample.
             SetStyle(h,-20,Style(h,-20)|Layer);
@@ -608,6 +746,12 @@ class Glass : TrayForm {
     internal bool Start(IntPtr h,int opacity){return Attach(h,opacity);}
 #if WIN_GLASS_TEST
     internal static HashSet<IntPtr> testEligibleFixtures;
+    internal Point? TestPointer;
+    internal int TestCorner{get{return corner;}}
+    internal bool TestHasCopy{get{return stack!=Z||container!=Z||faceId!=Z||strokeId!=Z||edgeMask!=Z;}}
+    internal bool TestCalibrated{get{return calibrated;}}
+    internal bool TestContains(IntPtr h){return layers.Exists(x=>x.hwnd==h);}
+    internal bool TestInPlace(){return InPlace();}
     internal long TestSceneMs,TestCalibrationMs,TestOpacityMs;
     Color? testColor;
     int testRestoreFailures;
@@ -640,14 +784,34 @@ class Glass : TrayForm {
     }
     internal void RefreshColor(){
         if(stopping||!Same())return;
-        Key(mainColor);Commit();
+        if(container!=Z){Key(mainColor);Commit();}
     }
     internal void RefreshProtection(){
         if(stopping||!Same())return;
-        ConfigureMode(false);
+        if(!cfg.Protect){
+            if(stack!=Z){
+                // Reparent the backdrop before releasing every foreground resource.
+                Check(Call<Method>(viewport,18)(viewport),"Detach protected viewport");
+                Check(Call<Method>(stack,18)(stack),"Detach protection");
+                Check(Call<Add>(viewport,16)(viewport,root,1,Z),"Backdrop only");
+                Commit();
+                FreeForeground();
+            }
+            ApplyModeAlpha();
+            return;
+        }
+        if(stack==Z){
+            BuildForeground();
+            UpdateImage(last);
+        }
+        if(!calibrated){
+            if(!Apply(255))throw new Exception("无法读取原始底色");
+            Calibrate();
+            ApplyModeAlpha();
+        }else ConfigureMode(false);
     }
     internal void ReloadMode(){
-        if(stopping||!Same())return;
+        if(stopping||!Same()||container==Z)return;
         ConfigureMode(false);
     }
 
@@ -684,7 +848,7 @@ class Glass : TrayForm {
         if(!IsWindowVisible(h)||IsIconic(h)||Cloaked(h)||ProtectedWindow(h))return false;
         string cls=ClassOf(h);
         if(cls=="WorkerW"||cls=="Progman"||cls=="Shell_TrayWnd"||cls=="Shell_SecondaryTrayWnd"||
-           cls=="SysShadow"||cls=="tooltips_class32"||cls=="#32768")return false;
+           InputHelper(h,cls))return false;
         int ex=Style(h,-20);
         // Skip topmost, tool, click-through and no-activate overlay windows.
 #if WIN_GLASS_TEST
@@ -816,7 +980,12 @@ sealed class HostForm : TrayForm {
 }
 
 sealed class Host {
-    readonly Settings cfg=new Settings();
+    readonly Settings cfg;
+    readonly string settingsPath;
+    internal Host(string path=@"Software\WinGlass\Auto"){
+        settingsPath=path;
+        cfg=Settings.Load(path);
+    }
     readonly List<Glass> workers=new List<Glass>();
     readonly Dictionary<IntPtr,long> retry=new Dictionary<IntPtr,long>();
     readonly Dictionary<IntPtr,int> failures=new Dictionary<IntPtr,int>();
@@ -887,7 +1056,7 @@ sealed class Host {
         var ink=Color.FromArgb(34,45,61);
         var muted=Color.FromArgb(76,93,111);
         var teal=Color.FromArgb(0,100,97);
-        panel=new TrayForm{Text="WinGlass 2.0.2   /   Auto",ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
+        panel=new TrayForm{Text="WinGlass " + Release.Version,ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
             Font=new Font("Microsoft YaHei UI",10),BackColor=Color.FromArgb(247,249,252),FormBorderStyle=FormBorderStyle.FixedSingle,MinimizeBox=false,MaximizeBox=false};
         panel.SuspendLayout();
         panel.AutoScaleDimensions=new SizeF(96,96);panel.AutoScaleMode=AutoScaleMode.Dpi;
@@ -904,38 +1073,56 @@ sealed class Host {
         string[] names={"高斯模糊","背景透出比例","底色容差","边缘羽化","柔影强度"};
         int[] min={0,0,0,0,0},max={48,100,32,100,65},defaults={cfg.Radius,cfg.Alpha,cfg.Tolerance,cfg.Feather,cfg.Shade};
         for(int i=0;i<5;i++){
-            int y=128+58*i;
+            int y=128+58*i+(i>=2?38:0);
             tags[i]=Caption(panel,names[i],22,y,204,23,ink);
             vals[i]=Caption(panel,"",220,y,207,23,teal);vals[i].TextAlign=ContentAlignment.MiddleRight;
             controls[i]=Slider(panel,y+23,min[i],max[i],defaults[i]);
             controls[i].AccessibleName=names[i];
         }
         var sigma=controls[0];var alpha=controls[1];var threshold=controls[2];
-        var check=new CheckBox{Checked=cfg.Protect,Text="保护文字和图标",ForeColor=ink,Left=24,Top=420,Width=196,Height=30,Cursor=Cursors.Hand};
+        var check=new CheckBox{Checked=cfg.Protect,Text="保护文字和图标（实验性）",ForeColor=ink,Left=24,Top=244,Width=360,Height=30,Cursor=Cursors.Hand};
         panel.Controls.Add(check);
-        var note=Caption(panel,"实时下层场景与前景保护独立合成；纹理界面采用智能容差。\n点击或右键托盘图标：暂停 / 打开主面板 / 完全退出。\n全屏窗口（如浏览器 F11、全屏游戏）不会应用。",22,458,409,80,muted);
+        const string hint="通过托盘菜单可暂停、打开面板或完全退出。\n全屏窗口（如浏览器 F11、全屏游戏）不会应用。";
+        var note=Caption(panel,hint,22,460,409,64,muted);
         note.Font=new Font(panel.Font.FontFamily,9);
         panel.ResumeLayout(true);
 
+        Action expand=()=>{
+            panel.SuspendLayout();
+            for(int i=2;i<5;i++)
+                tags[i].Visible=vals[i].Visible=controls[i].Visible=cfg.Protect;
+            note.Top=(cfg.Protect?controls[4].Bottom:check.Bottom)+check.Height/4;
+            panel.ClientSize=new Size(panel.ClientSize.Width,note.Bottom+check.Height/4);
+            panel.ResumeLayout(true);
+            if(panel.Visible){
+                var area=Screen.FromControl(panel).WorkingArea;
+                if(panel.Bottom>area.Bottom)panel.Top=Math.Max(area.Top,area.Bottom-panel.Height);
+            }
+        };
+        expand();
         Action labels=()=>{
             vals[0].Text=sigma.Value+" px";
             vals[1].Text=alpha.Value+"%";
             vals[2].Text=threshold.Value==0?"精确匹配":threshold.Value.ToString();
             vals[3].Text=controls[3].Value+"%";
             vals[4].Text=controls[4].Value+"%";
-            for(int i=2;i<5;i++)controls[i].Enabled=cfg.Protect;
+
         };
         labels();
+        Action changed=()=>{
+            labels();
+            note.Text=cfg.Save(settingsPath)?hint:"无法保存设置，本次更改仅在退出前有效。";
+        };
         updatePanel=()=>{
             int restoring=workers.FindAll(w=>w.Stopping).Count;
             string text=restoring>0?(restoring+" 个窗口待恢复"):(paused?"已暂停":(workers.Count>0?workers.Count+" 个窗口":"等待窗口"));
             if(status.Text!=text)status.Text=text;
         };
         sigma.ValueChanged+=(s,e)=>{
-            cfg.Radius=sigma.Value;labels();
+            cfg.Radius=sigma.Value;changed();
         };
         alpha.ValueChanged+=(s,e)=>{
-            cfg.Alpha=alpha.Value;labels();
+            cfg.Alpha=alpha.Value;changed();
             for(int i=workers.Count-1;i>=0;i--){
                 if(workers[i].Stopping)continue;
                 try{if(!workers[i].SetBackdrop(cfg.Alpha))DropAt(i);}catch{DropAt(i);}
@@ -943,7 +1130,7 @@ sealed class Host {
         };
         EventHandler edges=(s,e)=>{
             cfg.Tolerance=threshold.Value;cfg.Feather=controls[3].Value;cfg.Shade=controls[4].Value;
-            labels();
+            changed();
             for(int i=workers.Count-1;i>=0;i--){
                 try{workers[i].RefreshColor();}catch{DropAt(i);}
             }
@@ -951,13 +1138,13 @@ sealed class Host {
         for(int i=2;i<5;i++)controls[i].ValueChanged+=edges;
         mode.SelectedIndexChanged+=(s,e)=>{
             cfg.Mode=mode.SelectedIndex;
-            labels();
+            changed();
             for(int i=workers.Count-1;i>=0;i--){
                 try{workers[i].ReloadMode();}catch{DropAt(i);}
             }
         };
         check.CheckedChanged+=(s,e)=>{
-            cfg.Protect=check.Checked;labels();
+            cfg.Protect=check.Checked;expand();changed();
             for(int i=workers.Count-1;i>=0;i--){
                 try{workers[i].RefreshProtection();}catch{DropAt(i);}
             }
@@ -1098,8 +1285,8 @@ sealed class Host {
                 if(!keep)DropAt(i);
             }
         }
-        // Use the shorter cadence only during an entrance.
-        int interval=workers.Exists(w=>w.Revealing)?15:24;
+        // Use the shorter cadence during an entrance or pointer movement.
+        int interval=workers.Exists(w=>w.Revealing||w.PointerMoving)?15:24;
         if(timer.Interval!=interval)timer.Interval=interval;
         if(now>=nextPanelUpdate){
             nextPanelUpdate=now+250;
