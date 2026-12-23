@@ -81,6 +81,12 @@ internal static class GlassAutoTests {
         SetWindowPos(h,new IntPtr(-2),0,0,0,0,0x13);
     }
     static int MaxStep(Point p,int span){int max=0;Color previous=Pixel(new Point(p.X-span,p.Y));for(int i=-span+1;i<=span;i++){Color current=Pixel(new Point(p.X+i,p.Y));max=Math.Max(max,Dist(previous,current));previous=current;}return max;}
+    static void CheckShellStyle(Form form,string name,bool overlay){
+        int ex=Style(form.Handle,-20);
+        Console.WriteLine(name+" extended style 0x"+ex.ToString("X"));
+        Assert((ex&0x40000)==0&&(ex&0x80)!=0&&!form.ShowInTaskbar,name+" excluded from taskbar and switching");
+        if(overlay)Assert((ex&0x08000020)==0x08000020,name+" non-activating and click-through");
+    }
     static void CheckStroke(IntPtr hi,IntPtr overlay,string phase){
         Point mark=ClientPoint(hi,101,145),edge=ClientPoint(hi,115,145);
         int peak=0,contrast=765;
@@ -208,6 +214,7 @@ internal static class GlassAutoTests {
             var rhi=new R();GetWindowRect(hi,out rhi);
             upper=new Glass(cfg);
             Assert(known?upper.StartFixture(hi,Color.White):upper.Start(hi,77),"live glass starts on previously non-layered target");
+            CheckShellStyle(upper,"glass",true);
             Assert(Alpha(hi)==InvokeAlpha(70),"actual target alpha tracks reveal slider, not forced near-transparent constant");
             Pump(250);upper.Tick();Pump(120);
             try{VisualAcceptance(upper,cfg,hi,lo,ground);}
@@ -235,6 +242,7 @@ internal static class GlassAutoTests {
             Pump(80);Assert(upper.Tick(),"worker follows movement/resize");
             Pump(160);R actual,overlay;
             bool aligned=DwmGetWindowAttribute(hi,9,out actual,16)==0&&GetWindowRect(upper.Handle,out overlay)&&actual.Bounds==overlay.Bounds;
+            CheckShellStyle(upper,"resized glass",true);
             Assert(aligned,"overlay follows exact extended frame bounds after resize");
             upper.FailNextRestoreForTest();
             int lastAlpha=Alpha(hi);Assert(!upper.Stop()&&upper.Stopping&&!upper.Tick()&&Alpha(hi)==lastAlpha,"failed restoration stays pending and does not resume glass");
@@ -270,6 +278,18 @@ internal static class GlassAutoTests {
         if(args.Length==2&&args[0]=="--latency-fixture"){LatencyFixture(args[1]);return 0;}
         if(args.Length>0&&args[0]=="--latency"){Latency();Console.WriteLine("RESULT "+pass+" passed, "+fail+" failed");return fail==0?0:1;}
         Pure();
+        if(args.Length==0||args[0]!="--pure"){
+            using(var host=new HostForm())CheckShellStyle(host,"tray host",false);
+            var app=new Host();
+            var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            typeof(Host).GetMethod("CreatePanel",flags).Invoke(app,null);
+            using(var panel=(Form)typeof(Host).GetField("panel",flags).GetValue(app)){
+                Assert(!panel.Visible,"settings start hidden");
+                panel.Show();CheckShellStyle(panel,"settings",false);
+                panel.Close();Assert(!panel.Visible&&!panel.IsDisposed,"settings close to tray");
+                panel.Show();CheckShellStyle(panel,"reopened settings",false);
+            }
+        }
         if(args.Length==0||args[0]!="--pure")Runtime(args.Length>0&&args[0]=="--fixture-compositor",args.Length==0||Array.IndexOf(args,"--require-pixels")>=0);
         if(args.Length==0||args[0]!="--pure")Console.WriteLine("PIXEL ACCEPTANCE: "+(pixelsVerified?"EXECUTED - see assertions":"NOT VERIFIED"));
         Console.WriteLine("RESULT "+pass+" passed, "+fail+" failed");

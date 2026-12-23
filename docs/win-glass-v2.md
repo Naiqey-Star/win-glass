@@ -1,8 +1,8 @@
 # WinGlass v2.0.2 — live backdrop engine
 
-On solid backgrounds, high-contrast strokes now render separately from feathering and shadows to keep text and icons clear when blur or transparency changes.
+Glass overlays and settings use tool windows to stay out of Alt+Tab and the taskbar. Reopen settings from the tray. On solid backgrounds, high-contrast strokes now render separately from feathering and shadows to keep text and icons clear when blur or transparency changes.
 
-纯色背景下，高对比度笔画与羽化、柔影分开合成，减少调整模糊和背景透出比例时文字与图标变淡的问题。
+玻璃层与设置面板从 Alt+Tab 和任务栏隐藏。通过托盘菜单打开设置，关闭面板后继续在后台运行。纯色背景下，高对比度笔画与羽化、柔影分开合成，减少调整模糊和背景透出比例时文字与图标变淡的问题。
 
 ## 下载与启动 / Getting started
 

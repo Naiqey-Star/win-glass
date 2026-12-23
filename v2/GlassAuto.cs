@@ -24,7 +24,21 @@ sealed class Settings {
     public bool Protect=true;
 }
 
-class Glass : Form {
+// Apply before the first HWND is created. WinForms otherwise requests
+// WS_EX_APPWINDOW even if the overlay also specifies WS_EX_TOOLWINDOW.
+class TrayForm : Form {
+    const int AppWindow=0x00040000,ToolWindow=0x00000080;
+    internal TrayForm(){ShowInTaskbar=false;}
+    protected override CreateParams CreateParams {
+        get{
+            var p=base.CreateParams;
+            p.ExStyle=(p.ExStyle&~AppWindow)|ToolWindow;
+            return p;
+        }
+    }
+}
+
+class Glass : TrayForm {
 
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int l,t,r,b; }
 
@@ -44,7 +58,7 @@ class Glass : Form {
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string name);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr h,int attr,out Rect rect,int size);
     [DllImport("user32")] static extern IntPtr GetShellWindow();
-    protected override CreateParams CreateParams {get{var p=base.CreateParams;p.ExStyle|=0x82000A0;return p;}}
+    protected override CreateParams CreateParams {get{var p=base.CreateParams;p.ExStyle|=0x08200020;return p;}}
     protected override bool ShowWithoutActivation {get{return true;}}
     protected override void OnPaintBackground(PaintEventArgs e){}
     readonly Settings cfg;
@@ -763,7 +777,7 @@ sealed class WindowArrival : IDisposable {
         if(foreground!=IntPtr.Zero){UnhookWinEvent(foreground);foreground=IntPtr.Zero;}}
 }
 
-sealed class HostForm : Form {
+sealed class HostForm : TrayForm {
     internal const int MsgToggle=0x8001,MsgShow=0x8002,MsgExit=0x8003,MsgArrival=0x8004;
     Action<int> handler;
     internal HostForm(){
@@ -856,8 +870,8 @@ sealed class Host {
         var ink=Color.FromArgb(34,45,61);
         var muted=Color.FromArgb(76,93,111);
         var teal=Color.FromArgb(0,100,97);
-        panel=new Form{Text="WinGlass 2.0.2   /   Auto",ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
-            Font=new Font("Microsoft YaHei UI",10),BackColor=Color.FromArgb(247,249,252),FormBorderStyle=FormBorderStyle.FixedSingle,MaximizeBox=false};
+        panel=new TrayForm{Text="WinGlass 2.0.2   /   Auto",ClientSize=new Size(452,548),StartPosition=FormStartPosition.CenterScreen,
+            Font=new Font("Microsoft YaHei UI",10),BackColor=Color.FromArgb(247,249,252),FormBorderStyle=FormBorderStyle.FixedSingle,MinimizeBox=false,MaximizeBox=false};
         panel.SuspendLayout();
         panel.AutoScaleDimensions=new SizeF(96,96);panel.AutoScaleMode=AutoScaleMode.Dpi;
         var header=Caption(panel,"实时高斯模糊 · 自动",22,10,230,36,ink);
