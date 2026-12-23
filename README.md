@@ -1,6 +1,6 @@
 # WinGlass v2.0.6 · Windows 11 live glass / Windows 11 实时玻璃效果
 
-**[Download / 下载最新版](https://github.com/Naiqey-Star/win-glass/raw/main/v2/releases/WinGlass-v2.0.6-x64.exe)** · **[Releases / 发行记录](https://github.com/Naiqey-Star/win-glass/releases)** · **[v2 user and build guide / 使用与构建说明](docs/win-glass-v2.md)**
+**[Download / 下载最新版](https://github.com/Naiqey-Star/win-glass/raw/main/v2/releases/WinGlass-v2.0.6-x64.exe)** · **[SHA-256 校验值](v2/releases/WinGlass-v2.0.6-x64.exe.sha256)** · **[更新日志 / Changelog](CHANGELOG.md)** · **[Releases / 发行记录](https://github.com/Naiqey-Star/win-glass/releases)** · **[v2 user and build guide / 使用与构建说明](docs/win-glass-v2.md)**
 
 WinGlass uses a separate C# / DirectComposition engine for the live scene behind ordinary application windows. Background transparency and Gaussian blur have independent controls. It retains the desktop tray workflow with a global F1 pause/resume shortcut when available.
 

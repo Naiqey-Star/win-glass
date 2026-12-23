@@ -1,3 +1,33 @@
+# WinGlass v2.0.6 — 动画背景与窗口层叠 / Animated backdrops and window stacking
+
+Windows 11 x64 · .NET Framework 4.8
+
+[下载便携版 / Download](v2/releases/WinGlass-v2.0.6-x64.exe) · [SHA-256](v2/releases/WinGlass-v2.0.6-x64.exe.sha256) · [完整更新日志 / Changelog](CHANGELOG.md)
+
+## 本次更新 / What's new
+
+- **动画与随机色块**：移除所有剩余图片、封面保护相关分支，清除旧取色入口、网易云专用判断及区域扩张填充。鼠标静止时也会刷新真实模糊画面，调整多层柔影合成，降低动画和窗口叠放时的异常色块。
+- **真实下层透视**：上层玻璃保留下层窗口实际透明度和玻璃场景，设置面板在下层时可正常透出。调整窗口前后顺序会重算依赖，避免循环捕获；排除导致左上白块的后台辅助窗口。
+- **窗口边角及输入**：按圆角偏好、窗口实际形状、DPI 和最大化状态裁切模糊边界。快速指针移动时刷新完整背景，并排除输入法候选框、拖动浮窗等临时窗口。
+- **设置**：默认自动判断、5 px 高斯模糊、25% 背景透出。文字和图标保护标为实验性，默认关闭，展开后可调节容差、羽化和柔影。所有参数按当前 Windows 用户自动保存。
+
+- **Animated backdrops:** Remove the remaining artwork-related processing, including an unused sampling entry point, app-specific player logic and region expansion. Refresh blur even when the pointer is stationary; separate layered shadow processing to reduce rendering artifacts.
+- **Live stacked transparency:** Composite the current transparency and glass scene of lower windows, including the settings panel when visible behind the target. Recalculate dependency order as windows are restacked and avoid feedback loops; exclude the background helper window responsible for a ghost patch.
+- **Borders and temporary input windows:** Match the actual corner preference, shape, DPI, and maximized state. Refresh during fast pointer movement and exclude transient IME/candidate and drag windows.
+- **Settings:** Auto background mode, 5 px blur and 25% transmission by default. Text and icon protection is experimental and off by default; its extra controls appear only when enabled. Save appearance parameters per Windows user.
+
+This release includes the accumulated local changes from v2.0.3–v2.0.5; those intermediate versions were not separately published. / 本次汇总 v2.0.3–v2.0.5 本地测试版的全部改动。
+
+## 验证 / Verification
+
+- 自动取色和已知底色两轮综合回归各 **105/105** 通过，包含多窗口透出、圆角像素、前景保护、临时窗口排除、窗口还原及动画刷新。四个动画元素同时变化时，连续 64 帧空白区域未检测到新增色块。
+- Both automatic and known-background synthetic WinForms regression runs passed **105/105** checks. The animation fixture exercised four moving elements and checked blank areas over 64 frames without detecting an added color patch.
+- 实际应用中的偶发问题仍需观察，不能保证任意 GPU 自绘程序、图片或半透明 UI 的像素级保护；定期刷新可能增加 GPU 开销。 / Intermittent behavior in real applications may differ. Pixel-perfect foreground segmentation is not guaranteed, and periodic refresh can increase GPU usage.
+
+升级前从托盘完全退出旧版，再运行下载的便携程序。运行后沿用当前用户开机启动行为，保存的设置会继续使用。 / Exit the previous version from the tray before launching the portable executable. Saved settings are retained and the current-user startup entry follows the executable path.
+
+---
+
 # WinGlass v2.0.2 — 前景清晰度修复 / Foreground clarity
 
 [下载 / Download](v2/releases/WinGlass-v2.0.2-x64.exe) · [SHA-256](v2/releases/WinGlass-v2.0.2-x64.exe.sha256)
