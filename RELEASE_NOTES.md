@@ -2,13 +2,13 @@
 
 [下载 / Download](v2/releases/WinGlass-v2.0.2-x64.exe) · [SHA-256](v2/releases/WinGlass-v2.0.2-x64.exe.sha256)
 
-玻璃层与设置面板从 Alt+Tab 和任务栏隐藏。通过托盘菜单打开设置，关闭面板后继续在后台运行。纯色背景下，高对比度笔画与羽化、柔影分开合成，减少调整模糊和背景透出比例时文字与图标变淡的问题。 纹理模式沿用原有处理。图片和封面识别保持移除。升级时先从托盘退出旧版。
+窗口应用玻璃效果时，背景透出比例在 300 毫秒内从 0% 平滑过渡到设定值，手动调节即时生效。玻璃层与设置面板从 Alt+Tab 和任务栏隐藏。通过托盘菜单打开设置，关闭面板后继续在后台运行。纯色背景下，高对比度笔画与羽化、柔影分开合成，减少调整模糊和背景透出比例时文字与图标变淡的问题。 纹理模式沿用原有处理。图片和封面识别保持移除。升级时先从托盘退出旧版。
 
-Glass overlays and settings use tool windows to stay out of Alt+Tab and the taskbar. Reopen settings from the tray. On solid backgrounds, high-contrast strokes now render separately from feathering and shadows to keep text and icons clear when blur or transparency changes. Textured backgrounds retain the existing processing. Automatic artwork detection remains removed. Exit the old version from the tray before upgrading.
+Background transmission eases from 0% to the selected value over 300 ms on attachment. Moving the slider takes effect immediately. Glass overlays and settings use tool windows to stay out of Alt+Tab and the taskbar. Reopen settings from the tray. On solid backgrounds, high-contrast strokes now render separately from feathering and shadows to keep text and icons clear when blur or transparency changes. Textured backgrounds retain the existing processing. Automatic artwork detection remains removed. Exit the old version from the tray before upgrading.
 
 ## Verification / 测试
 
-- Windows 11 x64 · 基础测试 9/9，窗口发现 15/15，自动取色与已知底色的视觉及恢复测试各 53/53（含窗口样式检查）。
+- Windows 11 x64 · 基础测试 13/13，窗口发现 15/15，自动取色与已知底色的视觉及恢复测试各 62/62（含窗口样式检查）。
 - Synthetic WinForms fixture, 8 samples per setting. The black stroke stayed #000000 at 14 px blur with 100% and 45% transmission, after toggling protection, and at 10 px / 35% in auto mode. Actual apps may differ.
 
 ---

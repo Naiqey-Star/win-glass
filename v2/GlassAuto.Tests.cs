@@ -40,6 +40,16 @@ internal static class GlassAutoTests {
     static int Dist(Color a,Color b){return Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);}
     static int InvokeAlpha(int percent){return (int)typeof(Glass).GetMethod("NativeAlpha",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{percent});}
     static void Pure(){
+        foreach(int percent in new[]{0,35,45,100}){
+            int prev=255;bool smooth=true;
+            for(int ms=0;ms<=300;ms++){
+                int next=Glass.RevealOpacity(percent,ms);
+                if(next>prev||prev-next>2)smooth=false;
+                prev=next;
+            }
+            Assert(smooth&&Glass.RevealOpacity(percent,0)==255&&prev==InvokeAlpha(percent)&&
+                Glass.RevealOpacity(percent,500)==prev,"300ms entrance "+percent+"%");
+        }
         Assert(new Settings().Protect,"text and icon protection defaults to on");
         foreach(var assembly in typeof(Glass).Assembly.GetReferencedAssemblies())
             Assert(!assembly.Name.StartsWith("UIAutomation"),"independent of UI Automation: "+assembly.Name);
@@ -150,6 +160,7 @@ internal static class GlassAutoTests {
     static void FixtureMain(string ready){
         var work=Screen.PrimaryScreen.WorkingArea;
         int w=Math.Min(420,work.Width-100),ht=Math.Min(330,work.Height-100);
+        work.Offset(Math.Max(0,work.Width-w-205),Math.Max(0,work.Height-ht-155));
         var ground=Fixture("WinGlass 09 Test Backdrop",new Rectangle(work.Left+12,work.Top+12,w+170,ht+90),Color.FromArgb(25,55,225));
         var a=Fixture("WinGlass 09 Test Lower",new Rectangle(work.Left+35,work.Top+35,w,ht),Color.FromArgb(25,205,40));
         var b=Fixture("WinGlass Auto Test Upper",new Rectangle(work.Left+180,work.Top+105,w,ht),Color.White,true);
@@ -214,6 +225,10 @@ internal static class GlassAutoTests {
             var rhi=new R();GetWindowRect(hi,out rhi);
             upper=new Glass(cfg);
             Assert(known?upper.StartFixture(hi,Color.White):upper.Start(hi,77),"live glass starts on previously non-layered target");
+            Assert(Alpha(hi)==255,"starts with no background transmission");
+            Pump(100);upper.Tick();int mid=Alpha(hi);
+            Assert(mid<255&&mid>InvokeAlpha(70),"intermediate opacity on the real window: "+mid);
+            Pump(215);upper.Tick();
             CheckShellStyle(upper,"glass",true);
             Assert(Alpha(hi)==InvokeAlpha(70),"actual target alpha tracks reveal slider, not forced near-transparent constant");
             Pump(250);upper.Tick();Pump(120);
@@ -225,6 +240,11 @@ internal static class GlassAutoTests {
             DwmFlush();Pump(180);
             lower=new Glass(cfg);
             Assert(known?lower.StartFixture(lo,Color.FromArgb(25,205,40)):lower.Start(lo,77),"live glass starts on previously layered target");
+            Assert(Alpha(lo)==255,"layered target starts with no transmission");
+            Assert(lower.SetBackdrop(35)&&Alpha(lo)==InvokeAlpha(35),"slider interrupts entrance immediately");
+            Pump(315);lower.Tick();
+            Assert(Alpha(lo)==InvokeAlpha(35),"entrance cannot override slider");
+            lower.SetBackdrop(70);
             Assert(Alpha(lo)==InvokeAlpha(70),"lower glass active at slider alpha");
             uint pid=(uint)child.Id;
             object[] managed={lo,pid,(byte)0};

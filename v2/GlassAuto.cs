@@ -505,7 +505,7 @@ class Glass : TrayForm {
     }
     void ApplyModeAlpha(){
         if(stopping||!Same())return;
-        if(!Apply(NativeAlpha(cfg.Alpha)))throw new Exception("无法设置窗口透明度");
+        if(revealStart<0&&!Apply(NativeAlpha(cfg.Alpha)))throw new Exception("无法设置窗口透明度");
     }
 
     const int Layer=0x80000;
@@ -554,6 +554,7 @@ class Glass : TrayForm {
         bool restored=false;
         try{restored=RestoreTarget();}catch{}
         if(!restored)return false;
+        revealStart=-1;
         ForgetAlpha();
         if(IsHandleCreated)ShowWindow(Handle,0);
         try{Shutdown();}catch{}
@@ -588,8 +589,8 @@ class Glass : TrayForm {
             SetStyle(h,-20,Style(h,-20)|Layer);
         }
         owned=(Style(h,-20)&Layer)!=0;
-        int want=NativeAlpha(cfg.Alpha);
-        if(!owned||!Apply(want)){ReleaseTarget();return false;}
+        if(!owned||!Apply(255)){ReleaseTarget();return false;}
+        revealStart=cfg.Alpha>0?clock.ElapsedMilliseconds:-1;
 #if WIN_GLASS_TEST
         TestOpacityMs=timing.ElapsedMilliseconds;
 #endif
@@ -615,10 +616,26 @@ class Glass : TrayForm {
     // binary always runs actual automatic sampling/calibration.
     internal bool StartFixture(IntPtr h,Color color){testColor=color;try{return Attach(h,255);}finally{testColor=null;}}
 #endif
-    internal bool Tick(){return Follow();}
+    // Each window has its own timeline. Use elapsed time, not a count of timer ticks.
+    const int RevealMs=300;
+    long revealStart=-1;
+    internal bool Revealing{get{return revealStart>=0&&!stopping;}}
+    internal static int RevealOpacity(int percent,long elapsed){
+        double t=Math.Max(0,Math.Min(1,elapsed/(double)RevealMs));
+        double progress=t*t*(3-2*t);
+        return 255-(int)Math.Round((255-NativeAlpha(percent))*progress);
+    }
+    internal bool Tick(){
+        if(!Follow())return false;
+        if(revealStart<0)return true;
+        long elapsed=clock.ElapsedMilliseconds-revealStart;
+        if(elapsed>=RevealMs)revealStart=-1;
+        return Apply(RevealOpacity(cfg.Alpha,elapsed));
+    }
     internal bool Stop(){return ReleaseTarget();}
     internal bool SetBackdrop(int percent){
         if(stopping||!Same())return false;
+        revealStart=-1; // Direct slider input wins over an unfinished entrance.
         try{return Apply(NativeAlpha(percent));}catch{return false;}
     }
     internal void RefreshColor(){
@@ -1081,6 +1098,9 @@ sealed class Host {
                 if(!keep)DropAt(i);
             }
         }
+        // Use the shorter cadence only during an entrance.
+        int interval=workers.Exists(w=>w.Revealing)?15:24;
+        if(timer.Interval!=interval)timer.Interval=interval;
         if(now>=nextPanelUpdate){
             nextPanelUpdate=now+250;
             if(updatePanel!=null&&panel!=null&&panel.Visible)updatePanel();
