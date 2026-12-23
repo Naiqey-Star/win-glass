@@ -1,3 +1,19 @@
+# WinGlass v2.0.7 — 自定义全局快捷键 / Custom global shortcut
+
+Windows 11 x64 · .NET Framework 4.8
+
+[下载便携版 / Download](v2/releases/WinGlass-v2.0.7-x64.exe) · [SHA-256](v2/releases/WinGlass-v2.0.7-x64.exe.sha256) · [完整更新日志 / Changelog](CHANGELOG.md)
+
+- 在主面板点击“更改快捷键”，可以直接录制，或选择一个主键搭配 Ctrl、Alt、Shift、Win。保存后立即生效，下次启动自动恢复。
+- 可清除绑定或恢复默认 F1。新组合被占用或由系统保留时，原绑定继续生效。单独绑定字母或数字可能影响输入。
+- Record a shortcut or choose a key and optional modifiers. Save to apply immediately and persist across restarts. Clear it for tray-only control or restore F1. Conflicting changes leave the previous binding intact.
+
+升级前请从托盘完全退出旧版，再运行新版。原有外观设置会保留。
+
+Exit the previous version from the tray before launching the new executable. Existing appearance settings are preserved.
+
+---
+
 # WinGlass v2.0.6 — 动画背景与窗口层叠 / Animated backdrops and window stacking
 
 Windows 11 x64 · .NET Framework 4.8

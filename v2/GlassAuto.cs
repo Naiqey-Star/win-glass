@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.6"; }
+static class Release { internal const string Version="2.0.7"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -958,9 +958,147 @@ sealed class WindowArrival : IDisposable {
         if(foreground!=IntPtr.Zero){UnhookWinEvent(foreground);foreground=IntPtr.Zero;}}
 }
 
+sealed class PauseKey : IDisposable {
+    // Low byte is a virtual key. Bits 8..11 match MOD_ALT/CONTROL/SHIFT/WIN.
+    internal const int Default=(int)Keys.F1;
+    const string ValueName="PauseShortcutV1";
+    readonly string path;
+    readonly IntPtr hwnd;
+    internal int Value{get;private set;}
+    internal int ActiveId{get;private set;}
+    internal static bool Valid(int value){
+        if(value==0)return true;
+        int k=value&255;
+        return value>=0&&value<=0xfff&&k>=8&&k<=254&&k!=16&&k!=17&&k!=18&&
+            k!=91&&k!=92&&(k<160||k>165)&&k!=229&&k!=231&&Enum.IsDefined(typeof(Keys),k);
+    }
+    internal static string Name(int value){
+        if(value==0)return "未绑定";
+        int k=value&255;
+        string name=k>=48&&k<=57?((char)k).ToString():new KeysConverter().ConvertToString((Keys)k);
+        return ((value&512)!=0?"Ctrl + ":"")+((value&256)!=0?"Alt + ":"")+
+            ((value&1024)!=0?"Shift + ":"")+((value&2048)!=0?"Win + ":"")+name;
+    }
+    internal static int Read(string path){
+        try{
+            using(var key=Registry.CurrentUser.OpenSubKey(path)){
+                object raw=key==null?null:key.GetValue(ValueName);
+                if(raw is int&&Valid((int)raw))return (int)raw;
+            }
+        }catch(Exception ex){Debug.WriteLine(ex);}
+        return Default;
+    }
+    internal PauseKey(IntPtr handle,string settings){
+        hwnd=handle;path=settings;Value=Read(path);
+        if(Value!=0&&Register(1,Value))ActiveId=1;
+    }
+    bool Register(int id,int value){
+        return Glass.RegisterHotKey(hwnd,id,0x4000|(value>>8),value&255);
+    }
+    internal string Change(int value){
+        if(!Valid(value))return "请选择一个有效的主键。";
+        if(value==Value&&(ActiveId!=0||value==0))return null;
+        // Reserve the new combination first. An occupied key must never disarm the old one.
+        int next=value==0?0:(ActiveId==1?2:1);
+        if(next!=0&&!Register(next,value))return "组合键被占用或由系统保留，请换一组。原设置已保留。";
+        try{
+            using(var key=Registry.CurrentUser.CreateSubKey(path))
+                key.SetValue(ValueName,value,RegistryValueKind.DWord);
+        }catch(Exception ex){
+            Debug.WriteLine(ex);
+            if(next!=0)Glass.UnregisterHotKey(hwnd,next);
+            return "无法保存快捷键，原设置已保留。";
+        }
+        if(ActiveId!=0)Glass.UnregisterHotKey(hwnd,ActiveId);
+        ActiveId=next;Value=value;
+        return null;
+    }
+    public void Dispose(){
+        if(ActiveId!=0)Glass.UnregisterHotKey(hwnd,ActiveId);
+        ActiveId=0;
+    }
+}
+
+sealed class ShortcutDialog : TrayForm {
+    [DllImport("user32")] static extern short GetKeyState(int key);
+    readonly CheckBox[] mods=new CheckBox[4];
+    readonly int[] bits={512,256,1024,2048};
+    readonly ComboBox main=new ComboBox();
+    readonly List<int> codes=new List<int>();
+    readonly Button record=new Button();
+    readonly Label help=new Label();
+    bool recording;
+    internal int Selection{
+        get{
+            if(main.SelectedIndex<=0)return 0;
+            int value=codes[main.SelectedIndex];
+            for(int i=0;i<4;i++)if(mods[i].Checked)value|=bits[i];
+            return value;
+        }
+        set{
+            main.SelectedIndex=codes.IndexOf(value&255);
+            for(int i=0;i<4;i++)mods[i].Checked=(value&bits[i])!=0;
+            Describe();
+        }
+    }
+    void Describe(){
+        help.ForeColor=Color.FromArgb(76,93,111);
+        help.Text=recording?"请按组合键，Esc 取消录制。":Selection==0?"停用后仍可从托盘暂停或恢复。":
+            Selection<256&&Selection>=32&&Selection<112?"此单键会在所有软件中生效，可能影响输入。":"可勾选修饰键并选择主键，也可以直接录制。";
+        record.Text=recording?"取消录制":"录制组合键";
+    }
+    internal ShortcutDialog(PauseKey binding){
+        Text="暂停 / 恢复快捷键";Font=new Font("Microsoft YaHei UI",10);
+        FormBorderStyle=FormBorderStyle.FixedDialog;StartPosition=FormStartPosition.CenterParent;
+        AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
+        ClientSize=new Size(444,202);MaximizeBox=MinimizeBox=false;
+        BackColor=Color.FromArgb(247,249,252);
+        string[] names={"Ctrl","Alt","Shift","Win"};
+        for(int i=0;i<4;i++){
+            mods[i]=new CheckBox{Text=names[i],Left=20+i*104,Top=12,Width=93,Height=30};
+            mods[i].CheckedChanged+=(s,e)=>Describe();Controls.Add(mods[i]);
+        }
+        main.SetBounds(20,54,250,32);main.DropDownStyle=ComboBoxStyle.DropDownList;main.AccessibleName="主键";
+        for(int k=0;k<=254;k++)if(PauseKey.Valid(k)){codes.Add(k);main.Items.Add(PauseKey.Name(k));}
+        main.SelectedIndexChanged+=(s,e)=>Describe();Controls.Add(main);
+        record.SetBounds(280,51,143,34);Controls.Add(record);
+        record.Click+=(s,e)=>{recording=!recording;Describe();};
+        record.LostFocus+=(s,e)=>{if(recording){recording=false;Describe();}};
+        help.SetBounds(20,94,410,49);help.Font=new Font(Font.FontFamily,9);Controls.Add(help);
+        var reset=new Button{Left=20,Top=150,Width=108,Height=34,Text="恢复 F1"};
+        var clear=new Button{Left=135,Top=150,Width=75,Height=34,Text="清除"};
+        var cancel=new Button{Left=250,Top=150,Width=80,Height=34,Text="取消",DialogResult=DialogResult.Cancel};
+        var apply=new Button{Left=338,Top=150,Width=85,Height=34,Text="保存"};
+        Controls.AddRange(new Control[]{reset,clear,cancel,apply});CancelButton=cancel;
+        reset.Click+=(s,e)=>Selection=PauseKey.Default;
+        clear.Click+=(s,e)=>Selection=0;
+        apply.Click+=(s,e)=>{
+            string error=binding.Change(Selection);
+            if(error==null){DialogResult=DialogResult.OK;return;}
+            help.ForeColor=Color.Firebrick;help.Text=error;
+        };
+        Selection=binding.Value;
+    }
+    bool CaptureKey(ref Message m){
+        if(!recording||(m.Msg!=0x100&&m.Msg!=0x104))return false;
+        int k=m.WParam.ToInt32();
+        if(k==27){recording=false;Describe();return true;}
+        if(!PauseKey.Valid(k)||k==0)return true;
+        var held=ModifierKeys;
+        recording=false;
+        Selection=k|((held&Keys.Control)!=0?512:0)|((held&Keys.Alt)!=0?256:0)|
+            ((held&Keys.Shift)!=0?1024:0)|((GetKeyState(91)|GetKeyState(92))<0?2048:0);
+        return true;
+    }
+    protected override bool ProcessCmdKey(ref Message m,Keys k){return CaptureKey(ref m)||base.ProcessCmdKey(ref m,k);}
+    protected override bool ProcessKeyPreview(ref Message m){return CaptureKey(ref m)||base.ProcessKeyPreview(ref m);}
+}
+
 sealed class HostForm : TrayForm {
     internal const int MsgToggle=0x8001,MsgShow=0x8002,MsgExit=0x8003,MsgArrival=0x8004;
     Action<int> handler;
+    internal PauseKey Shortcut;
+    internal bool Editing;
     internal HostForm(){
         ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         Location=new Point(-32000,-32000);Size=new Size(32,32);Text="WinGlassAutoHost";
@@ -968,7 +1106,7 @@ sealed class HostForm : TrayForm {
     internal void SetHandler(Action<int> value){handler=value;}
     protected override void WndProc(ref Message m){
         if(m.Msg==0x312){
-            if(m.WParam.ToInt32()==1&&handler!=null)handler(1);
+            if(!Editing&&Shortcut!=null&&Shortcut.ActiveId!=0&&m.WParam.ToInt32()==Shortcut.ActiveId&&handler!=null)handler(1);
             return;
         }
         if(m.Msg==MsgToggle){if(handler!=null)handler(1);return;}
@@ -999,14 +1137,14 @@ sealed class Host {
     ToolStripMenuItem pauseItem;
     Form panel;
     Action updatePanel;
-    bool paused,exiting,hotkeyAvailable;
+    bool paused,exiting;
     long nextScan,nextPanelUpdate;
 
     internal void Run(){
         window=new HostForm();
         window.SetHandler(OnCommand);
         var hwnd=window.Handle;
-        hotkeyAvailable=Glass.RegisterHotKey(hwnd,1,0x4000,0x70); // F1, global, no repeat
+        window.Shortcut=new PauseKey(hwnd,settingsPath);
         CreateTray();
         CreatePanel();
         arrival=new WindowArrival(hwnd);
@@ -1014,7 +1152,7 @@ sealed class Host {
         timer.Start();
         nextScan=0;
         try{Application.Run(context);}finally{if(arrival!=null){arrival.Dispose();arrival=null;}}
-        if(hotkeyAvailable)try{Glass.UnregisterHotKey(hwnd,1);}catch{}
+        window.Shortcut.Dispose();
     }
 
     void OnCommand(int cmd){
@@ -1063,8 +1201,27 @@ sealed class Host {
         var header=Caption(panel,"实时高斯模糊 · 自动",22,10,230,36,ink);
         header.Font=new Font(panel.Font.FontFamily,15,FontStyle.Bold);
         var status=Caption(panel,"",208,10,219,36,teal);status.TextAlign=ContentAlignment.MiddleRight;
-        var keys=Caption(panel,hotkeyAvailable?"F1 暂停 / 恢复 · 自动应用于普通窗口（全屏除外）":"F1 已被其他程序占用 · 请使用托盘菜单暂停 / 恢复",22,50,419,22,muted);
+        var keys=Caption(panel,"",22,46,305,31,muted);
         keys.Font=new Font(panel.Font.FontFamily,9);
+        keys.AutoEllipsis=true;
+        var edit=new Button{Text="更改快捷键",Left=326,Top=46,Width=104,Height=31,Cursor=Cursors.Hand};
+        panel.Controls.Add(edit);
+        Action showShortcut=()=>{
+            var binding=window==null?null:window.Shortcut;
+            int value=binding==null?PauseKey.Read(settingsPath):binding.Value;
+            bool conflict=binding!=null&&value!=0&&binding.ActiveId==0;
+            keys.Text=conflict?PauseKey.Name(value)+" 不可用，请更换快捷键":
+                "暂停 / 恢复    "+PauseKey.Name(value);
+            keys.ForeColor=conflict?Color.Firebrick:muted;
+            if(pauseItem!=null)pauseItem.ShortcutKeyDisplayString=conflict||value==0?"":PauseKey.Name(value);
+        };
+        showShortcut();
+        edit.Click+=(s,e)=>{
+            if(window==null||window.Shortcut==null||exiting)return;
+            window.Editing=true;
+            try{using(var dialog=new ShortcutDialog(window.Shortcut))dialog.ShowDialog(panel);}
+            finally{window.Editing=false;showShortcut();}
+        };
         Caption(panel,"背景类型",22,85,88,29,ink);
         var mode=new ComboBox{Left=113,Top=86,Width=194,DropDownStyle=ComboBoxStyle.DropDownList};
         mode.Items.AddRange(new object[]{"自动判断","纯色底","纹理背景 · 浅色字","纹理背景 · 深色字"});
@@ -1308,8 +1465,7 @@ sealed class Host {
     }
     void FinishExit(){
         timer.Stop();
-        if(hotkeyAvailable)try{Glass.UnregisterHotKey(window.Handle,1);}catch{}
-        hotkeyAvailable=false;
+        if(window!=null&&window.Shortcut!=null)window.Shortcut.Dispose();
         if(tray!=null){tray.Visible=false;tray.Dispose();tray=null;}
         if(panel!=null){try{panel.Hide();panel.Dispose();}catch{}panel=null;}
         context.ExitThread();

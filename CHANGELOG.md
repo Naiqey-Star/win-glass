@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.7 — 自定义全局快捷键 / Custom global shortcut
+
+- 在主面板点击“更改快捷键”，可以直接录制，或选择一个主键搭配 Ctrl、Alt、Shift、Win。保存后立即生效，下次启动自动恢复。
+- 可清除绑定或恢复默认 F1。新组合被占用或由系统保留时，原绑定继续生效。单独绑定字母或数字可能影响输入。
+- Record a shortcut or choose a key and optional modifiers. Save to apply immediately and persist across restarts. Clear it for tray-only control or restore F1. Conflicting changes leave the previous binding intact.
+
 ## v2.0.6 — 动画背景刷新与合成稳定性 / Animated backdrop stability
 
 - 清理图片、封面保护相关的最后遗留分支：旧局部取色入口、网易云专用模式判断及实验性区域扩张填充。不再扫描或生成图片、封面的保护蒙板。

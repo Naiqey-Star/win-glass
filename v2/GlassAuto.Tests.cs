@@ -516,6 +516,49 @@ internal static class GlassAutoTests {
             using(var host=new HostForm())CheckShellStyle(host,"tray host",false);
             string path=@"Software\WinGlassTest-"+Guid.NewGuid().ToString("N");
             try{
+            Assert(PauseKey.Read(path)==PauseKey.Default&&PauseKey.Name(PauseKey.Default)=="F1","default shortcut");
+            Assert(!PauseKey.Valid(16)&&!PauseKey.Valid(91)&&!PauseKey.Valid(-1)&&PauseKey.Valid(0xf47),"shortcut validation");
+            int first=0x700|(int)Keys.F23,second=0x700|(int)Keys.F24;
+            using(var receiver=new HostForm())
+            using(var blocker=new HostForm()){
+                using(var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(path))key.SetValue("PauseShortcutV1",0);
+                using(var binding=new PauseKey(receiver.Handle,path)){
+                    receiver.Shortcut=binding;
+                    int toggles=0;receiver.SetHandler(cmd=>toggles++);
+                    Assert(binding.Change(first)==null&&binding.ActiveId!=0,"global shortcut registration");
+                    int old=binding.ActiveId;
+                    bool reserved=Glass.RegisterHotKey(blocker.Handle,40,0x4007,(int)Keys.F24);
+                    try{
+                        Assert(reserved&&binding.Change(second)!=null&&binding.Value==first&&PauseKey.Read(path)==first,"hotkey conflict retains binding");
+                    }finally{if(reserved)Glass.UnregisterHotKey(blocker.Handle,40);}
+                    Assert(binding.Change(second)==null&&old!=binding.ActiveId,"live shortcut change");
+                    PostMessage(receiver.Handle,0x312,(IntPtr)old,Z);PostMessage(receiver.Handle,0x312,(IntPtr)binding.ActiveId,Z);Pump(40);
+                    Assert(toggles==1,"ignore stale hotkey messages");
+                    using(var dialog=new ShortcutDialog(binding)){
+                        dialog.Show();
+                        var buttons=new Dictionary<string,Button>();
+                        foreach(Control control in dialog.Controls)if(control is Button)buttons[control.Text]=(Button)control;
+                        var record=buttons["录制组合键"];
+                        record.Focus();record.PerformClick();
+                        PostMessage(record.Handle,0x100,(IntPtr)Keys.F20,Z);Pump(80);
+                        Assert((dialog.Selection&255)==(int)Keys.F20,"shortcut editor captures F20");
+                        buttons["清除"].PerformClick();
+                        Assert(dialog.Selection==0,"shortcut editor clears");
+                        buttons["恢复 F1"].PerformClick();
+                        Assert(dialog.Selection==PauseKey.Default,"shortcut editor restores default");
+                        dialog.Selection=first;
+                        buttons["保存"].PerformClick();
+                        Assert(binding.Value==first&&dialog.DialogResult==DialogResult.OK,"shortcut editor applies and saves");
+                        binding.Change(second);
+                        dialog.Selection=0xf47;
+                        Assert(dialog.Selection==0xf47&&PauseKey.Name(dialog.Selection)=="Ctrl + Alt + Shift + Win + G","shortcut editor round trip");
+                    }
+                }
+                using(var restored=new PauseKey(receiver.Handle,path)){
+                    Assert(restored.Value==second&&restored.ActiveId!=0,"saved shortcut restored");
+                    Assert(restored.Change(0)==null&&restored.ActiveId==0&&PauseKey.Read(path)==0,"shortcut disabled and persisted");
+                }
+            }
             var app=new Host(path);
             var flags=BindingFlags.Instance|BindingFlags.NonPublic;
             typeof(Host).GetMethod("CreatePanel",flags).Invoke(app,null);
