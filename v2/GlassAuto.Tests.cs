@@ -204,7 +204,7 @@ internal static class GlassAutoTests {
     static void FixtureMain(string ready){
         var work=Screen.PrimaryScreen.WorkingArea;
         int w=Math.Min(420,work.Width-100),ht=Math.Min(330,work.Height-100);
-        work.Offset(Math.Max(0,(work.Width-w-180)/2),Math.Max(0,(work.Height-ht-110)/2));
+        work.Offset(Math.Max(0,work.Width-w-240),Math.Min(60,Math.Max(0,work.Height-ht-135)));
         var ground=Fixture("WinGlass 09 Test Backdrop",new Rectangle(work.Left+12,work.Top+12,w+170,ht+90),Color.FromArgb(25,55,225));
         var a=Fixture("WinGlass 09 Test Lower",new Rectangle(work.Left+35,work.Top+35,w,ht),Color.FromArgb(25,205,40));
         var b=Fixture("WinGlass Auto Test Upper",new Rectangle(work.Left+180,work.Top+105,w,ht),Color.White,true);
@@ -381,6 +381,35 @@ internal static class GlassAutoTests {
             bool aligned=DwmGetWindowAttribute(hi,9,out actual,16)==0&&GetWindowRect(upper.Handle,out overlay)&&actual.Bounds==overlay.Bounds;
             CheckShellStyle(upper,"resized glass",true);
             Assert(aligned,"overlay follows exact extended frame bounds after resize");
+            // No manual Tick during the burst. Both moving layers must track
+            // native location events even when the foreground stays still.
+            R loStart,hiStart;GetWindowRect(lo,out loStart);GetWindowRect(hi,out hiStart);
+            long peakDelay=0,total=0;int matched=0;
+            for(int n=0;n<24;n++){
+                bool front=n>=12;
+                var start=front?hiStart.Bounds:loStart.Bounds;
+                IntPtr moving=front?hi:lo;
+                int step=n%12;
+                var sampleClock=Stopwatch.StartNew();
+                if(!SetWindowPos(moving,Z,start.X+step*4+3,start.Y+step*2,
+                    start.Width+(step>=6?step:0),start.Height+(step>=6?step:0),0x14))break;
+                R expectedBox;GetWindowRect(lo,out expectedBox);
+                do{
+                    Application.DoEvents();
+                    if(DwmGetWindowAttribute(hi,9,out actual,16)==0&&GetWindowRect(upper.Handle,out overlay)&&
+                       actual.Bounds==overlay.Bounds&&upper.TestBounds(lo)==expectedBox.Bounds){
+                        matched++;break;
+                    }
+                    Thread.Sleep(1);
+                }while(sampleClock.ElapsedMilliseconds<120);
+                peakDelay=Math.Max(peakDelay,sampleClock.ElapsedMilliseconds);total+=sampleClock.ElapsedMilliseconds;
+            }
+            Console.WriteLine("drag burst matches="+matched+"/24, mean="+(total/24.0).ToString("F1")+" ms, peakDelay="+peakDelay+" ms");
+            Assert(matched==24&&upper.Tracking,"motion tracks upper and lower geometry without polling");
+            SetWindowPos(lo,Z,loStart.l,loStart.t,loStart.Bounds.Width,loStart.Bounds.Height,0x14);
+            SetWindowPos(hi,Z,hiStart.l,hiStart.t,hiStart.Bounds.Width,hiStart.Bounds.Height,0x14);
+            Pump(80);lower.Tick();upper.Tick();Pump(260);lower.Tick();upper.Tick();
+            Assert(!upper.Tracking&&!lower.Tracking,"motion returns to idle");
             upper.FailNextRestoreForTest();
             int lastAlpha=Alpha(hi);Assert(!upper.Stop()&&upper.Stopping&&!upper.Tick()&&Alpha(hi)==lastAlpha,"failed restoration stays pending and does not resume glass");
             Assert(upper.Stop()&&(Style(hi,-20)&Layer)==0,"retry restores originally non-layered window");
@@ -388,6 +417,7 @@ internal static class GlassAutoTests {
             Assert(upper.Stop()&&!upper.Tick()&&!IsWindowVisible(upper.Handle),"repeated stop / queued move cannot revive glass");
             Assert(lower.Stop()&&(Style(lo,-20)&Layer)!=0&&Alpha(lo)==177,"stop restores pre-existing layered alpha exactly");
             Assert(lower.Stop()&&Alpha(lo)==177,"repeated restore preserves native alpha");
+            Assert(Glass.TestWatchers==0,"geometry listener detached after stop");
             KeepAtFront(hi);Pump(100);
             var plainSettings=new Settings{Alpha=15};
             using(var plain=new Glass(plainSettings)){

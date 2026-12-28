@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.8 — 自适应背景跟随 / Adaptive backdrop tracking
+
+- 拖动、缩放或用键盘移动窗口时，按当前窗口和下层窗口的最新位置对齐背景。连续变化合并处理，减少画面错位。
+- 平移时复用已有图层。移动期间提高检查频率，停稳后自动恢复常规频率，无需额外设置。
+- WinGlass tracks changes to the foreground and underlying windows, reuses existing layers during moves and returns to its normal polling interval after motion stops.
+
 ## v2.0.7 — 自定义全局快捷键 / Custom global shortcut
 
 - 在主面板点击“更改快捷键”，可以直接录制，或选择一个主键搭配 Ctrl、Alt、Shift、Win。保存后立即生效，下次启动自动恢复。

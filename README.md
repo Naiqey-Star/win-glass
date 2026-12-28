@@ -1,10 +1,14 @@
-# WinGlass v2.0.7 · Windows 11 live glass / Windows 11 实时玻璃效果
+# WinGlass v2.0.8 · Windows 11 live glass / Windows 11 实时玻璃效果
 
-**[Download / 下载最新版](https://github.com/Naiqey-Star/win-glass/raw/main/v2/releases/WinGlass-v2.0.7-x64.exe)** · **[SHA-256 校验值](v2/releases/WinGlass-v2.0.7-x64.exe.sha256)** · **[更新日志 / Changelog](CHANGELOG.md)** · **[Releases / 发行记录](https://github.com/Naiqey-Star/win-glass/releases)** · **[v2 user and build guide / 使用与构建说明](docs/win-glass-v2.md)**
+**[Download / 下载最新版](https://github.com/Naiqey-Star/win-glass/raw/main/v2/releases/WinGlass-v2.0.8-x64.exe)** · **[SHA-256 校验值](v2/releases/WinGlass-v2.0.8-x64.exe.sha256)** · **[更新日志 / Changelog](CHANGELOG.md)** · **[Releases / 发行记录](https://github.com/Naiqey-Star/win-glass/releases)** · **[v2 user and build guide / 使用与构建说明](docs/win-glass-v2.md)**
 
 WinGlass uses a separate C# / DirectComposition engine for the live scene behind ordinary application windows. Background transparency and Gaussian blur have independent controls. It retains the desktop tray workflow with a customizable global pause/resume shortcut (F1 by default).
 
 WinGlass 使用独立的 C# / DirectComposition 引擎，对普通应用窗口下方的实时场景合成玻璃效果，背景透出比例、高斯模糊强度可独立调节，并支持托盘菜单和自定义全局暂停/恢复快捷键（默认 F1）。
+
+**2.0.8** · WinGlass follows moves and resizes of both the foreground window and windows behind it. A short fast polling interval catches missed changes, then returns to normal.
+
+拖动或缩放窗口时，WinGlass 会跟随当前窗口和下层窗口的位置变化。移动期间会加快检查频率，停稳后自动恢复常规频率。
 
 **2.0.7** · Choose **更改快捷键** in the settings panel to record or select a new shortcut. Save to apply it immediately. You can also clear the binding or restore F1.
 

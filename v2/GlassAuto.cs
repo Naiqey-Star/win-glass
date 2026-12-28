@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.7"; }
+static class Release { internal const string Version="2.0.8"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -206,7 +206,7 @@ class Glass : TrayForm {
     int lastRadius=-1;
     void Commit(){Check(Call<Method>(device,3)(device),"Commit");}
     void Shutdown(){
-        if(hook!=Z){UnhookWinEvent(hook);hook=Z;}
+        Unwatch();
         foreach(var layer in layers)layer.Free();
         layers.Clear();hasWE=false;
         FreeForeground();Drop(ref viewport);Drop(ref clip);Drop(ref root);Drop(ref blur);Drop(ref alternate);
@@ -239,14 +239,39 @@ class Glass : TrayForm {
     [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr h);
     [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
     delegate void EventProc(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time);
-    EventProc proc; IntPtr hook; bool queued,syncing;
+    // All glass workers and this out-of-context hook share the UI thread.
+    // Listen once, including our own panel and lower glass windows. Only queue
+    // a worker if the moving HWND is actually part of its scene.
+    static readonly List<Glass> watchers=new List<Glass>();
+    static readonly EventProc geometryEvent=GeometryChanged;
+    static IntPtr geometryHook;
+    bool queued,syncing,lowerChanged;
     const int Reposition=0x8031;
+    const int MotionTailMs=180;
+    long movingUntil;
+    internal bool Tracking{get{return clock.ElapsedMilliseconds<movingUntil;}}
+    static void GeometryChanged(IntPtr hook,uint ev,IntPtr win,int obj,int child,uint thread,uint time){
+        if(win==Z||obj!=0||child!=0)return;
+        for(int n=0;n<watchers.Count;n++){
+            var g=watchers[n];
+            if(g.stopping||!g.IsHandleCreated)continue;
+            if(win!=g.target){
+                if(!g.layerHandles.Contains(win))continue;
+                g.lowerChanged=true;
+            }
+            if(!g.queued)g.queued=PostMessage(g.Handle,Reposition,Z,Z);
+        }
+    }
     void Watch(){
-        proc=(h,ev,win,obj,child,thread,time)=>{
-            if(stopping || win!=target || obj!=0 || target==Z || queued)return;
-            queued=PostMessage(Handle,Reposition,Z,Z);
-        };
-        hook=SetWinEventHook(0x800b,0x800b,Z,proc,owner,0,0);
+        watchers.Add(this);
+        if(geometryHook==Z)geometryHook=SetWinEventHook(0x800b,0x800b,Z,geometryEvent,0,0,0);
+    }
+    void Unwatch(){
+        watchers.Remove(this);
+        if(watchers.Count==0&&geometryHook!=Z){
+            UnhookWinEvent(geometryHook);geometryHook=Z;
+        }
+        movingUntil=0;lowerChanged=false;layerHandles.Clear();
     }
     static bool Cloaked(IntPtr w){int v;return Attr(w,14,out v,4)==0&&v!=0;}
     static bool ProtectedWindow(IntPtr w){uint value;return GetWindowDisplayAffinity(w,out value)&&value!=0;}
@@ -259,6 +284,7 @@ class Glass : TrayForm {
         public uint pid;
         public void Free(){Unreg(ref token);Drop(ref visual);}
     }
+    readonly HashSet<IntPtr> layerHandles=new HashSet<IntPtr>();
     readonly List<Surface> layers=new List<Surface>();
     long nextScan;
     readonly Stopwatch clock=Stopwatch.StartNew();
@@ -316,6 +342,13 @@ class Glass : TrayForm {
         }
         return false;
     }
+    Surface NewSurface(IntPtr w,uint pid,Glass glass,Rectangle rect,byte opacity,bool wallpaper,bool shell){
+        var box=new Rect{r=rect.Width,b=rect.Height};
+        var p=new Thumb{flags=31|0x4000000,dest=box,src=box,alpha=opacity,visible=1};
+        IntPtr visual,token;
+        if(MakeWindow(Handle,w,wallpaper||shell?2:0,ref p,device,out visual,out token)<0||visual==Z)return null;
+        return new Surface{hwnd=w,glass=glass,visual=visual,token=token,opacity=opacity,pid=pid,wallpaper=wallpaper};
+    }
     bool SyncLayers(){
         // Traverse from the selected window down, stopping at the live desktop.
         // DWM updates each visual on its own. The scan only manages geometry and Z-order.
@@ -347,14 +380,8 @@ class Glass : TrayForm {
                     Surface surface=null;
                     foreach(var entry in layers)if(entry.hwnd==w&&entry.glass==glass&&entry.pid==id&&entry.bounds.Size==rect.Size&&entry.opacity==opacity&&entry.wallpaper==wallpaper){surface=entry;break;}
                     if(surface==null && opacity>0){
-                        var box=new Rect{r=rect.Width,b=rect.Height};
-                        var p=new Thumb{flags=31|0x4000000,dest=box,src=box,alpha=opacity,visible=1};
-                        IntPtr visual,token;
-                        int hr=MakeWindow(Handle,w,wallpaper||shell?2:0,ref p,device,out visual,out token);
-                        if(hr>=0 && visual!=Z){
-                            surface=new Surface{hwnd=w,glass=glass,visual=visual,token=token,opacity=opacity,pid=id,wallpaper=wallpaper};
-                            layers.Add(surface);changed=true;
-                        }
+                        surface=NewSurface(w,id,glass,rect,opacity,wallpaper,shell);
+                        if(surface!=null){layers.Add(surface);changed=true;}
                     }
                     if(surface!=null && !next.Contains(surface)){
                         if(surface.bounds!=rect){Place(surface.visual,rect.X,rect.Y);surface.bounds=rect;moved=true;}
@@ -374,6 +401,8 @@ class Glass : TrayForm {
             Check(Call<Method>(root,18)(root),"RemoveAll");
             foreach(var old in layers)if(!next.Contains(old))old.Free();
             layers.Clear();layers.AddRange(next);
+            layerHandles.Clear();
+            foreach(var layer in next)layerHandles.Add(layer.hwnd);
             // An explicit reference avoids ambiguous ordering when inserting at the root.
             IntPtr prev=Z;
             for(int i=layers.Count-1;i>=0;i--){
@@ -384,6 +413,38 @@ class Glass : TrayForm {
             hasWE=foundWE;
         }
         return changed||moved;
+    }
+    // Position-only changes do not require a desktop scan or new thumbnails.
+    // A size change requires a new DWM source rectangle in the same update.
+    bool SyncGeometry(){
+        bool moved=false;
+        for(int i=0;i<layers.Count;i++){
+            var layer=layers[i];Rect r;uint pid;
+            if(!GetWindowRect(layer.hwnd,out r)||r.r<=r.l||r.b<=r.t){nextScan=0;break;}
+            var bounds=Rectangle.FromLTRB(r.l,r.t,r.r,r.b);
+            if(layer.bounds==bounds)continue;
+            if(GetWindowThreadProcessId(layer.hwnd,out pid)==0||pid!=layer.pid||
+               IsIconic(layer.hwnd)||!IsWindowVisible(layer.hwnd)||Cloaked(layer.hwnd)||ProtectedWindow(layer.hwnd)){
+                nextScan=0;break;
+            }
+            if(bounds.Size!=layer.bounds.Size){
+                // Replace only this visual at its existing Z position. Preserve
+                // the other live surfaces and clip in the same composition.
+                if(layer.wallpaper||ClassOf(layer.hwnd)=="Progman"){nextScan=0;break;}
+                var replacement=NewSurface(layer.hwnd,pid,layer.glass,bounds,layer.opacity,false,false);
+                if(replacement==null){nextScan=0;break;}
+                try{
+                    Check(Call<Add>(root,16)(root,replacement.visual,1,layer.visual),"Insert resized layer");
+                    Check(Call<WithPtr>(root,17)(root,layer.visual),"Remove previous layer");
+                }catch{replacement.Free();throw;}
+                layer.Free();
+                layers[i]=layer=replacement;
+            }
+            Place(layer.visual,r.l,r.t);
+            layer.bounds=bounds;
+            moved=true;
+        }
+        return moved;
     }
     bool Follow(){
         if(stopping)return false;
@@ -406,8 +467,17 @@ class Glass : TrayForm {
             bool dirty=move||radius!=lastRadius;
             if(move){Place(root,-b.X,-b.Y);if(container!=Z)UpdateImage(b);}
             int priorDepth=depth;
-            if(order||clock.ElapsedMilliseconds>=nextScan||layers.Count==0){
-                dirty|=SyncLayers();
+            long now=clock.ElapsedMilliseconds;
+            bool geometry=last!=Rectangle.Empty&&last!=b;
+            bool checkLower=lowerChanged||geometry||Tracking;
+            lowerChanged=false;
+            if(checkLower&&!order&&now<nextScan&&SyncGeometry()){
+                dirty=true;geometry=true;
+            }
+            if(order||now>=nextScan||layers.Count==0){
+                bool changed=SyncLayers();
+                dirty|=changed;
+                if(changed&&last!=Rectangle.Empty&&checkLower)geometry=true;
                 nextScan=clock.ElapsedMilliseconds+125;
             }
             if(radius!=lastRadius||depth!=priorDepth){
@@ -416,9 +486,14 @@ class Glass : TrayForm {
                 Check(Call<WithFloat>(blur,5)(blur,sigma),"Sigma");
                 Check(Call<WithFloat>(alternate,5)(alternate,sigma),"Refresh sigma");
             }
-            if(move||clock.ElapsedMilliseconds>=nextShape){
+            if(geometry){
+                movingUntil=now+MotionTailMs;
+                // Check the final corner/snap state once motion settles.
+                nextShape=Math.Min(nextShape,movingUntil);
+            }
+            if(last.Size!=b.Size||now>=nextShape){
                 dirty|=SyncShape(b);
-                nextShape=clock.ElapsedMilliseconds+350;
+                nextShape=Tracking?movingUntil:now+350;
             }
             if(radius>0&&cfg.Alpha>0)dirty|=RefreshBackdrop(b,dirty);
             else PointerMoving=false;
@@ -747,6 +822,11 @@ class Glass : TrayForm {
 #if WIN_GLASS_TEST
     internal static HashSet<IntPtr> testEligibleFixtures;
     internal Point? TestPointer;
+    internal Rectangle TestBounds(IntPtr h){
+        var layer=layers.Find(x=>x.hwnd==h);
+        return layer==null?Rectangle.Empty:layer.bounds;
+    }
+    internal static int TestWatchers{get{return watchers.Count;}}
     internal int TestCorner{get{return corner;}}
     internal bool TestHasCopy{get{return stack!=Z||container!=Z||faceId!=Z||strokeId!=Z||edgeMask!=Z;}}
     internal bool TestCalibrated{get{return calibrated;}}
@@ -1442,8 +1522,9 @@ sealed class Host {
                 if(!keep)DropAt(i);
             }
         }
-        // Use the shorter cadence during an entrance or pointer movement.
-        int interval=workers.Exists(w=>w.Revealing||w.PointerMoving)?15:24;
+        // Notifications are immediate. The timer catches missed events and
+        // the final frame after snapping, resizing or keyboard movement.
+        int interval=workers.Exists(w=>w.Tracking||w.Revealing||w.PointerMoving)?15:24;
         if(timer.Interval!=interval)timer.Interval=interval;
         if(now>=nextPanelUpdate){
             nextPanelUpdate=now+250;

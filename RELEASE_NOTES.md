@@ -1,3 +1,19 @@
+# WinGlass v2.0.8 — 自适应背景跟随 / Adaptive backdrop tracking
+
+Windows 11 x64 · .NET Framework 4.8
+
+[下载便携版 / Download](v2/releases/WinGlass-v2.0.8-x64.exe) · [SHA-256](v2/releases/WinGlass-v2.0.8-x64.exe.sha256) · [完整更新日志 / Changelog](CHANGELOG.md)
+
+- 拖动、缩放或用键盘移动窗口时，按当前窗口和下层窗口的最新位置对齐背景。连续变化合并处理，减少画面错位。
+- 平移时复用已有图层。移动期间提高检查频率，停稳后自动恢复常规频率，无需额外设置。
+- WinGlass tracks changes to the foreground and underlying windows, reuses existing layers during moves and returns to its normal polling interval after motion stops.
+
+升级前请从托盘完全退出旧版，再运行新版。原有外观设置会保留。
+
+Exit the previous version from the tray before launching the new executable. Existing appearance settings are preserved.
+
+---
+
 # WinGlass v2.0.7 — 自定义全局快捷键 / Custom global shortcut
 
 Windows 11 x64 · .NET Framework 4.8
