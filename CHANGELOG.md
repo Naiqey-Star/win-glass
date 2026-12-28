@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.9 — 首页更新 / README refresh
+
+精简项目介绍，重新绘制开启前后的对比图。程序功能不变。
+
+Shorter introduction and a new before-and-after illustration. No functional changes.
+
 ## v2.0.8 — 自适应背景跟随 / Adaptive backdrop tracking
 
 - 拖动、缩放或用键盘移动窗口时，按当前窗口和下层窗口的最新位置对齐背景。连续变化合并处理，减少画面错位。

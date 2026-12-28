@@ -1,3 +1,13 @@
+# WinGlass v2.0.9
+
+Windows 11 x64 · [下载 / Download WinGlass v2.0.9](https://github.com/Naiqey-Star/win-glass/raw/v2.0.9/v2/releases/WinGlass-v2.0.9-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/blob/v2.0.9/v2/releases/WinGlass-v2.0.9-x64.exe.sha256)
+
+精简首页，重绘开关效果对比图。程序功能不变，已有用户无需升级。
+
+A shorter README and a new before-and-after illustration. No functional changes. Existing users can skip this update.
+
+---
+
 # WinGlass v2.0.8 — 自适应背景跟随 / Adaptive backdrop tracking
 
 Windows 11 x64 · .NET Framework 4.8

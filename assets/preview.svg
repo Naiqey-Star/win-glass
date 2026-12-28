@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">WinGlass · Off / On</title>
+  <desc id="desc">同一扇笔记窗口，左边为实色，右边透出模糊的落日和山景。</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#607ad8"/><stop offset=".31" stop-color="#eda5b0"/>
+      <stop offset=".6" stop-color="#ffb16d"/><stop offset="1" stop-color="#824a91"/>
+    </linearGradient>
+    <radialGradient id="sunset" cx=".78" cy=".38" r=".51">
+      <stop stop-color="#ffe095"/><stop offset=".44" stop-color="#ff8a53" stop-opacity=".86"/><stop offset="1" stop-color="#ff6978" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#ffb594"/><stop offset="1" stop-color="#7175cf"/>
+    </linearGradient>
+    <linearGradient id="shade" x2=".6" y2="1">
+      <stop stop-color="#243262"/><stop offset="1" stop-color="#0d1834"/>
+    </linearGradient>
+    <clipPath id="panel"><rect width="592" height="440" rx="20"/></clipPath>
+    <clipPath id="window"><rect x="66" y="93" width="460" height="282" rx="13"/></clipPath>
+    <filter id="blur" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="12"/></filter>
+    <filter id="shadow" x="-30%" y="-40%" width="160%" height="200%"><feGaussianBlur stdDeviation="17"/></filter>
+    <g id="land">
+      <path fill="url(#sky)" d="M0 0H592V440H0Z"/>
+      <path fill="url(#sunset)" d="M0 0H592V440H0Z"/>
+      <circle cx="465" cy="140" r="84" fill="#fff3b6"/>
+      <path fill="#c86583" d="M0 179Q58 163 119 211T262 227Q307 206 346 218T453 208Q501 173 556 168L592 151V327H0Z"/>
+      <path fill="#86559c" d="M0 168L56 187Q101 198 142 233T238 262L297 278L388 259Q460 251 502 211L592 172V315H0Z"/>
+      <path fill="url(#water)" d="M0 274H592V440H0Z"/>
+      <path fill="#ffd599" d="M361 276h92l-51 3 38 4-83 2 46-4zm-1 18 86-4-24 4 12 2zm-11 11 87-3-37 5zm26 16 72-5-25 6z"/>
+      <path fill="#414593" d="M592 206Q542 228 507 251T422 279L367 291L592 293Z"/>
+      <path fill="#303b76" d="M0 175Q49 188 111 233Q147 264 202 279T331 311L0 328Z"/>
+      <path fill="url(#shade)" d="M0 225Q58 240 123 303T290 375L389 393Q487 362 509 326L592 275V440H0Z"/>
+      <path fill="#101938" d="M0 308Q85 338 144 400L279 440H0ZM592 354Q533 394 412 440H592Z"/>
+      <path d="M189 53q9-2 15 6 3-9 14-11m13 20q6-1 10 4 3-6 10-7m-90 9q5-1 9 4 3-6 10-7" fill="none" stroke="#373962" stroke-width="2.4" stroke-linecap="round"/>
+    </g>
+    <g id="desktop">
+      <use xlink:href="#land"/>
+      <rect x="66" y="107" width="460" height="282" rx="14" fill="#0b0e25" opacity=".54" filter="url(#shadow)"/>
+    </g>
+    <g id="notes" fill="white">
+      <rect x="66" y="93" width="460" height="282" rx="13" stroke="white" stroke-opacity=".32" fill="none"/>
+      <path d="M67 138H525" stroke="white" stroke-opacity=".13"/>
+      <path d="M94 108h14v16H94zM98 113h6m-6 5h4M402 116h12m30-5h10v10h-10zM486 111l10 10m0-10-10 10" stroke="white" stroke-width="1.5" fill="none" opacity=".85"/>
+      <text x="119" y="122" font-size="18">Notes</text>
+      <text x="103" y="197" font-size="34" font-weight="bold">Weekend</text>
+      <g font-size="22">
+        <text x="144" y="244">Pack the camera</text>
+        <text x="144" y="287">Catch the ferry</text>
+        <text x="144" y="330">Watch the sunset</text>
+      </g>
+      <circle cx="115" cy="237" r="11" fill="#ffcf85"/>
+      <path d="M110 237l4 4 7-8" fill="none" stroke="#262639" stroke-width="2.5"/>
+      <g stroke="white" fill="none" stroke-width="1.8" opacity=".78">
+        <circle cx="115" cy="280" r="10"/><circle cx="115" cy="323" r="10"/>
+      </g>
+    </g>
+  </defs>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <g clip-path="url(#panel)">
+      <use xlink:href="#desktop"/>
+      <rect x="66" y="93" width="460" height="282" rx="13" fill="#20212b"/>
+      <use xlink:href="#notes"/>
+      <rect x="29" y="26" width="78" height="38" rx="19" fill="#171b3a"/>
+      <text x="68" y="52" text-anchor="middle" font-size="20" font-weight="bold" fill="white">OFF</text>
+    </g>
+    <g transform="translate(608)" clip-path="url(#panel)">
+      <use xlink:href="#desktop"/>
+      <g clip-path="url(#window)">
+        <use xlink:href="#land" filter="url(#blur)"/>
+        <rect width="592" height="440" fill="#20212b" opacity=".5"/>
+      </g>
+      <use xlink:href="#notes"/>
+      <rect x="29" y="26" width="78" height="38" rx="19" fill="#fff3cd"/>
+      <text x="68" y="52" text-anchor="middle" font-size="20" font-weight="bold" fill="#171b3a">ON</text>
+    </g>
+  </g>
+</svg>
