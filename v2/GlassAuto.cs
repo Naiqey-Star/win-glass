@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.10"; }
+static class Release { internal const string Version="2.0.11"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -906,7 +906,16 @@ class Glass : TrayForm {
     }
     internal bool Tick(){
         if(!Follow())return false;
-        if(revealStart<0)return true;
+        if(revealStart<0){
+            // Some apps rebuild their extended styles while maximizing.
+            if((Style(target,-20)&Layer)==0)return false;
+            if(IsZoomed(target)){
+                int key,flags;byte alpha;
+                if(GetLayeredWindowAttributes(target,out key,out alpha,out flags)&&flags==2&&alpha==255&&cfg.Alpha>0)
+                    return Apply(NativeAlpha(cfg.Alpha));
+            }
+            return true;
+        }
         long elapsed=clock.ElapsedMilliseconds-revealStart;
         if(elapsed>=RevealMs)revealStart=-1;
         return Apply(RevealOpacity(cfg.Alpha,elapsed));
@@ -974,10 +983,18 @@ class Glass : TrayForm {
         // DWM extended bounds sometimes omit an invisible resize border; also
         // recognize the native monitor-sized borderless/popup window rectangle.
         if(!covers(vis)&&!covers(raw))return false;
-        // A maximized window keeps its caption; F11 / fullscreen games drop it or use WS_POPUP.
+        // Auto-hide taskbars can leave the whole monitor available to maximized
+        // apps, including custom frames with WS_POPUP or no native caption.
         int st=Style(h,-16);
+        bool overhang=raw.l<mi.rcMonitor.l-tol||raw.t<mi.rcMonitor.t-tol||
+                      raw.r>mi.rcMonitor.r+tol||raw.b>mi.rcMonitor.b+tol;
+        return FullscreenStyle(st,IsZoomed(h),overhang);
+    }
+    internal static bool FullscreenStyle(int st,bool maximized,bool overhang){
         bool caption=(st&0x00C00000)==0x00C00000;
         bool popup=(st&0x80000000)!=0;
+        bool resizable=(st&0x00040000)!=0;
+        if(maximized&&(caption||resizable||overhang))return false;
         return !caption||popup;
     }
     internal static bool IsEligible(IntPtr h){

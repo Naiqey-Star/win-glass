@@ -4,6 +4,11 @@
 
 ---
 
+## v2.0.11 — 最大化窗口 / Maximized windows
+
+- 修复自绘标题栏的普通窗口最大化后可能失去毛玻璃的问题，包括任务栏自动隐藏的情况。保留对 F11 和无边框全屏的排除。
+- Keep glass on maximized custom frames even with an auto-hidden taskbar. Continue excluding F11 and borderless fullscreen.
+
 ## v2.0.10 — 悬浮窗过滤 / Overlay filtering
 
 - 新窗口连续可见 100 毫秒后才参与玻璃效果和背景取样。拖动和缩放不需要重新等待。

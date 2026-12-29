@@ -49,6 +49,12 @@ internal static class GlassAutoTests {
     static int Dist(Color a,Color b){return Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);}
     static int InvokeAlpha(int percent){return (int)typeof(Glass).GetMethod("NativeAlpha",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{percent});}
     static void Pure(){
+        const int popup=unchecked((int)0x80000000);
+        Assert(!Glass.FullscreenStyle(popup|0xCF0000,true,false),"maximized popup with caption");
+        Assert(!Glass.FullscreenStyle(0x40000,true,false),"maximized custom frame");
+        Assert(!Glass.FullscreenStyle(popup,true,true),"maximized resize margins");
+        Assert(Glass.FullscreenStyle(popup,true,false),"borderless fullscreen retaining maximized bit");
+        Assert(Glass.FullscreenStyle(0,false,false),"F11 without caption");
         var gate=new WindowGate();var h=(IntPtr)37;
         Assert(!gate.Observe(h,1,2,10)&&!gate.Observe(h,1,2,109)&&gate.Observe(h,1,2,110),"100 ms continuous visibility including repeated notifications");
         gate.Forget(h);
@@ -559,6 +565,9 @@ internal static class GlassAutoTests {
             // Only change the disposable fixture to a borderless monitor-sized window, then restore.
             int origStyle=Style(hi,-16);GetWindowRect(hi,out rhi);
             try{
+                SetStyle(hi,-16,(origStyle & ~0x00C00000) | 0x01040000);
+                SetWindowPos(hi,Z,work.X,work.Y,work.Width,work.Height,0x34);Pump(80);
+                Assert(!Glass.IsFullscreen(hi)&&Glass.IsEligible(hi),"monitor-sized maximized custom frame eligible");
                 SetStyle(hi,-16,(origStyle & ~0x00C40000) | unchecked((int)0x80000000));
                 SetWindowPos(hi,Z,work.X,work.Y,work.Width,work.Height,0x34);Pump(80);
                 R full;GetWindowRect(hi,out full);Console.WriteLine("Fullscreen fixture: raw="+full.Bounds+", monitor="+work+", style=0x"+Style(hi,-16).ToString("X8"));
