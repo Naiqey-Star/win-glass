@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.11"; }
+static class Release { internal const string Version="2.0.12"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -226,8 +226,9 @@ class Glass : TrayForm {
         // Local animation invalidations can leave stale tiles even with a stationary
         // pointer. Refresh on the existing timer, never on every location callback.
         long now=clock.ElapsedMilliseconds;
-        if(!PointerMoving&&!wasMoving&&(sceneChanged||now<nextRefresh))return false;
-        if(!cfg.Protect&&sceneChanged)return false;
+        // A changed lower surface and an overlay can invalidate different tiles
+        // in the same frame. Refresh the bound effect in that commit as well.
+        if(!PointerMoving&&!wasMoving&&(cfg.Protect?sceneChanged||now<nextRefresh:!sceneChanged&&now<nextRefresh))return false;
         nextRefresh=now+24;
         refreshPhase=!refreshPhase;
         // The optional matte has its own blur/shadow kernels. Keep its original
@@ -837,7 +838,7 @@ class Glass : TrayForm {
         if(hadLayer&&(!GetLayeredWindowAttributes(h,out k,out a,out f)||f!=2))return false;
         origKey=k;origAlpha=a;origFlags=f;
         ownerThread=GetWindowThreadProcessId(h,out owner);if(ownerThread==0)return false;
-        target=h;stopping=false;
+        target=h;stopping=false;lostLayerAt=-1;
         Watch();
 #if WIN_GLASS_TEST
         var timing=Stopwatch.StartNew();
@@ -904,18 +905,27 @@ class Glass : TrayForm {
         double progress=t*t*(3-2*t);
         return 255-(int)Math.Round((255-NativeAlpha(percent))*progress);
     }
+    long lostLayerAt=-1;
     internal bool Tick(){
         if(!Follow())return false;
-        if(revealStart<0){
-            // Some apps rebuild their extended styles while maximizing.
-            if((Style(target,-20)&Layer)==0)return false;
-            if(IsZoomed(target)){
-                int key,flags;byte alpha;
-                if(GetLayeredWindowAttributes(target,out key,out alpha,out flags)&&flags==2&&alpha==255&&cfg.Alpha>0)
-                    return Apply(NativeAlpha(cfg.Alpha));
-            }
-            return true;
+        // Keep the scene alive through transient style changes. Fullscreen,
+        // pause and close are still handled immediately outside this path.
+        bool missing=(Style(target,-20)&Layer)==0;
+        int key,flags;byte alpha;
+        bool reset=!missing&&revealStart<0&&cfg.Alpha>0&&
+            (lostLayerAt>=0||IsZoomed(target))&&
+            GetLayeredWindowAttributes(target,out key,out alpha,out flags)&&flags==2&&alpha==255;
+        if(missing||reset){
+            long now=clock.ElapsedMilliseconds;
+            if(lostLayerAt<0)lostLayerAt=now;
+            if(now-lostLayerAt<100)return true;
+            lostLayerAt=-1;
+            if(!Same())return false;
+            if(missing)SetStyle(target,-20,Style(target,-20)|Layer);
+            if(revealStart<0)return Apply(NativeAlpha(cfg.Alpha));
         }
+        lostLayerAt=-1;
+        if(revealStart<0)return true;
         long elapsed=clock.ElapsedMilliseconds-revealStart;
         if(elapsed>=RevealMs)revealStart=-1;
         return Apply(RevealOpacity(cfg.Alpha,elapsed));

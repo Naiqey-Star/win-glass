@@ -489,6 +489,7 @@ internal static class GlassAutoTests {
                         Assert(pref==1?plain.TestCorner==0:plain.TestCorner>0,"live corner preference "+pref+" radius "+plain.TestCorner);
                     }
                     PostMessage(hi,0x8011,Z,Z);
+                    KeepAtFront(ground);KeepAtFront(hi);Pump(150);plain.Tick();
                     PostMessage(ground,0x8010,(IntPtr)1,Z);
                     plainSettings.Radius=0;plainSettings.Alpha=70;plain.SetBackdrop(70);plain.Tick();Pump(180);
                     var sample=ClientPoint(hi,185,88);
@@ -509,6 +510,17 @@ internal static class GlassAutoTests {
                     Assert(sharp>350&&worst<sharp/3,"rapid pointer over stripe/text pattern: sharp step "+sharp+" peak blurred "+worst);
                     plain.Tick();Assert(!plain.PointerMoving,"stationary pointer leaves fast mode");
                     CheckSprite(plain,hi);
+                    int beforeAlpha=Alpha(hi);
+                    IntPtr scene=plain.Handle;
+                    SetStyle(hi,-20,Style(hi,-20)&~0x80000);
+                    Assert(plain.Tick()&&plain.Handle==scene&&(Style(hi,-20)&0x80000)==0,"single missing style sample keeps scene without writing");
+                    SetStyle(hi,-20,Style(hi,-20)|0x80000);
+                    SetLayeredWindowAttributes(hi,0,(byte)beforeAlpha,2);
+                    Assert(plain.Tick()&&Alpha(hi)==beforeAlpha&&!plain.Revealing,"transient reset does not restart reveal");
+                    SetStyle(hi,-20,Style(hi,-20)&~0x80000);
+                    plain.Tick();Pump(125);
+                    Assert(plain.Tick()&&plain.Handle==scene&&Alpha(hi)==beforeAlpha,"persistent style loss repaired in place");
+                    Pump(120);
                     // Four independently sized moving circles over a fine stripe pattern.
                     // Scan the flat pixels inside and around the animated dirty rectangles.
                     int maxError=0,frames=0,dotAlpha=InvokeAlpha(70);
@@ -614,10 +626,13 @@ internal static class GlassAutoTests {
                 if(!glass.Tick())throw new Exception("lost glass under sprite");
                 DwmFlush();
                 g.CopyFromScreen(origin,Point.Empty,image.Size);
+                int oldDeviation=deviation;
                 for(int y=0;y<80;y+=4)for(int x=1;x<100;x++){
                     peak=Math.Max(peak,Dist(image.GetPixel(x-1,y),image.GetPixel(x,y)));
                     deviation=Math.Max(deviation,Dist(image.GetPixel(x,y),reference.GetPixel(x,y)));
                 }
+                if(deviation>=20&&deviation>oldDeviation)
+                    Console.WriteLine("Sprite frame "+i+" error="+deviation+" pointer="+Cursor.Position+" sample="+origin+" alpha="+Alpha(hi)+" fixture="+IsFixtureAt(origin,hi,glass.Handle));
             }
             Assert(deviation<20,"no unexpected transparency under sprite, peak RGB distance "+deviation);
             Assert(visible==36&&hidden==36&&peak<70,"72 moving sprite samples across show/hide, peak stripe contrast "+peak);

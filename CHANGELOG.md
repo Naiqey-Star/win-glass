@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.12 — 透明样式恢复 / Opacity recovery
+
+- 窗口短暂丢失透明样式时保留现有玻璃层。持续 100 毫秒后尝试原位恢复，避免重新淡入。保留最大化适配和全屏排除。
+- Keep the glass scene during brief style resets. Attempt in-place recovery after 100 ms without replaying the fade. Fullscreen exclusion remains immediate.
+- 下层画面变化时同步刷新普通模式的模糊效果。尚未确认能消除所有悬浮窗引发的局部闪烁。
+
 ## v2.0.11 — 最大化窗口 / Maximized windows
 
 - 修复自绘标题栏的普通窗口最大化后可能失去毛玻璃的问题，包括任务栏自动隐藏的情况。保留对 F11 和无边框全屏的排除。
