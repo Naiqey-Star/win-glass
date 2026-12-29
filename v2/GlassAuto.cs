@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.12"; }
+static class Release { internal const string Version="2.0.13"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -501,14 +501,18 @@ class Glass : TrayForm {
         }
         return moved;
     }
-    bool Follow(){
-        if(stopping)return false;
+    bool Follow(){bool hardGone;return Follow(out hardGone);}
+    bool Follow(out bool hardGone){
+        hardGone=false;
+        if(stopping){hardGone=true;return false;}
         if(syncing)return true;
         syncing=true;
         try{
             Rect r;
-            if(!Same()||!IsWindowVisible(target)||IsIconic(target)||Cloaked(target)||ProtectedWindow(target)||
-                DwmGetWindowAttribute(target,9,out r,16)!=0||r.r<=r.l||r.b<=r.t)return false;
+            if(!Same()||!IsWindowVisible(target)||IsIconic(target)||Cloaked(target)||ProtectedWindow(target)){
+                hardGone=true;return false;
+            }
+            if(DwmGetWindowAttribute(target,9,out r,16)!=0||r.r<=r.l||r.b<=r.t)return false;
             var b=Rectangle.FromLTRB(r.l,r.t,r.r,r.b);
             bool order=!InPlace();
             bool shown=IsWindowVisible(Handle);
@@ -824,7 +828,7 @@ class Glass : TrayForm {
         bool restored=false;
         try{restored=RestoreTarget();}catch{}
         if(!restored)return false;
-        revealStart=-1;
+        revealStart=-1;revealFromAlpha=255;exitActive=false;exitStart=-1;lostLayerAt=-1;
         if(IsHandleCreated)ShowWindow(Handle,0);
         try{Shutdown();}catch{}
         hadLayer=false;owned=false;mutationAttempted=false;target=Z;owner=ownerThread=0;queued=false;
@@ -838,7 +842,7 @@ class Glass : TrayForm {
         if(hadLayer&&(!GetLayeredWindowAttributes(h,out k,out a,out f)||f!=2))return false;
         origKey=k;origAlpha=a;origFlags=f;
         ownerThread=GetWindowThreadProcessId(h,out owner);if(ownerThread==0)return false;
-        target=h;stopping=false;lostLayerAt=-1;
+        target=h;stopping=false;lostLayerAt=-1;exitActive=false;exitStart=-1;revealFromAlpha=255;
         Watch();
 #if WIN_GLASS_TEST
         var timing=Stopwatch.StartNew();
@@ -898,25 +902,89 @@ class Glass : TrayForm {
 #endif
     // Each window has its own timeline. Use elapsed time, not a count of timer ticks.
     const int RevealMs=300;
+    internal const int ExitHoldMs=60,ExitFadeMs=220,ExitMs=ExitHoldMs+ExitFadeMs;
     long revealStart=-1;
+    int revealFromAlpha=255;
+    long exitStart=-1;
+    int exitStartAlpha,exitEndAlpha;
+    bool exitActive;
     internal bool Revealing{get{return revealStart>=0&&!stopping;}}
-    internal static int RevealOpacity(int percent,long elapsed){
+    internal bool Exiting{get{return exitActive&&!stopping;}}
+    internal static int RevealOpacity(int percent,long elapsed){return RevealOpacity(255,percent,elapsed);}
+    internal static int RevealOpacity(int startAlpha,int percent,long elapsed){
         double t=Math.Max(0,Math.Min(1,elapsed/(double)RevealMs));
         double progress=t*t*(3-2*t);
-        return 255-(int)Math.Round((255-NativeAlpha(percent))*progress);
+        int v=startAlpha+(int)Math.Round((NativeAlpha(percent)-startAlpha)*progress);
+        return Math.Max(0,Math.Min(255,v));
+    }
+    internal static int ExitOpacity(int startAlpha,int endAlpha,long elapsed){
+        if(elapsed<=ExitHoldMs)return startAlpha;
+        double t=Math.Max(0,Math.Min(1,(elapsed-ExitHoldMs)/(double)ExitFadeMs));
+        double progress=t*t*(3-2*t);
+        int v=startAlpha+(int)Math.Round((endAlpha-startAlpha)*progress);
+        return Math.Max(0,Math.Min(255,v));
+    }
+    bool BeginExit(long now){
+        if(stopping)return false;
+        if(!exitActive){
+            int k=0,f=0;byte a=0;
+            bool hasAttr=(Style(target,-20)&Layer)!=0&&GetLayeredWindowAttributes(target,out k,out a,out f)&&(f&2)!=0;
+            exitStartAlpha=hasAttr?a:NativeAlpha(cfg.Alpha);
+            exitEndAlpha=hadLayer?origAlpha:255;
+            exitStart=now;
+            exitActive=true;
+            revealStart=-1;
+            lostLayerAt=-1;
+        }
+        return StepExit(now);
+    }
+    bool StepExit(long now){
+        if(stopping||!Same()||!IsWindowVisible(target)||IsIconic(target)||Cloaked(target)||ProtectedWindow(target))return false;
+        long elapsed=now-exitStart;
+        if(elapsed>=ExitMs)return false;
+        bool hardGone=false;
+        try{Follow(out hardGone);}catch{}
+        if(hardGone)return false;
+        // Keep alpha untouched during the first 60 ms so brief glitches are invisible.
+        if(elapsed<ExitHoldMs)return true;
+        int nextAlpha=ExitOpacity(exitStartAlpha,exitEndAlpha,elapsed);
+        if((Style(target,-20)&Layer)!=0){
+            try{Apply(nextAlpha);}catch{}
+        }
+        return true;
+    }
+    void CancelExit(long now){
+        if(!exitActive)return;
+        long elapsed=now-exitStart;
+        exitActive=false;
+        exitStart=-1;
+        // Still inside the zero-change hold period: resume without touching alpha or replaying fade.
+        if(elapsed<ExitHoldMs)return;
+        int k,f;byte a;
+        if((Style(target,-20)&Layer)!=0&&GetLayeredWindowAttributes(target,out k,out a,out f)&&(f&2)!=0){
+            int dest=NativeAlpha(cfg.Alpha);
+            if(a!=dest){revealStart=now;revealFromAlpha=a;}
+        }
     }
     long lostLayerAt=-1;
-    internal bool Tick(){
-        if(!Follow())return false;
-        // Keep the scene alive through transient style changes. Fullscreen,
-        // pause and close are still handled immediately outside this path.
+    internal bool Tick(){return Tick(true);}
+    internal bool Tick(bool keepEligible){
+        if(stopping||!Same()||!IsWindowVisible(target)||IsIconic(target)||Cloaked(target)||ProtectedWindow(target))return false;
+        long now=clock.ElapsedMilliseconds;
+        if(!keepEligible)return BeginExit(now);
+        bool hardGone=false,followed=false;
+        try{followed=Follow(out hardGone);}catch{}
+        if(hardGone)return false;
+        if(!followed)return BeginExit(now);
+        // Only cancel a pending exit once both eligibility and Follow succeed.
+        if(exitActive)CancelExit(now);
+        // Keep the scene alive through transient style changes.
         bool missing=(Style(target,-20)&Layer)==0;
         int key,flags;byte alpha;
         bool reset=!missing&&revealStart<0&&cfg.Alpha>0&&
             (lostLayerAt>=0||IsZoomed(target))&&
             GetLayeredWindowAttributes(target,out key,out alpha,out flags)&&flags==2&&alpha==255;
         if(missing||reset){
-            long now=clock.ElapsedMilliseconds;
             if(lostLayerAt<0)lostLayerAt=now;
             if(now-lostLayerAt<100)return true;
             lostLayerAt=-1;
@@ -926,13 +994,13 @@ class Glass : TrayForm {
         }
         lostLayerAt=-1;
         if(revealStart<0)return true;
-        long elapsed=clock.ElapsedMilliseconds-revealStart;
+        long elapsed=now-revealStart;
         if(elapsed>=RevealMs)revealStart=-1;
-        return Apply(RevealOpacity(cfg.Alpha,elapsed));
+        return Apply(RevealOpacity(revealFromAlpha,cfg.Alpha,elapsed));
     }
     internal bool Stop(){return ReleaseTarget();}
     internal bool SetBackdrop(int percent){
-        if(stopping||!Same())return false;
+        if(stopping||exitActive||!Same())return false;
         revealStart=-1; // Direct slider input wins over an unfinished entrance.
         try{return Apply(NativeAlpha(percent));}catch{return false;}
     }
@@ -941,7 +1009,7 @@ class Glass : TrayForm {
         if(container!=Z){Key(mainColor);Commit();}
     }
     internal void RefreshProtection(){
-        if(stopping||!Same())return;
+        if(stopping||exitActive||!Same())return;
         refreshPhase=false;
         Check(Call<WithPtr>(root,10)(root,blur),"Restore primary blur");
         Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Restore radius");
@@ -1516,11 +1584,22 @@ sealed class Host {
         if(pauseItem!=null)pauseItem.Text=paused?"恢复":"暂停";
         if(paused){
             if(arrival!=null)arrival.Drain();
-            RetryStops();
+            if(workers.Count>0&&timer.Interval!=15)timer.Interval=15;
+            ExitAll();
         }else{
             nextScan=0;retry.Clear();failures.Clear();
         }
         if(updatePanel!=null&&panel!=null&&panel.Visible)updatePanel();
+    }
+
+    void ExitAll(){
+        for(int i=workers.Count-1;i>=0;i--){
+            Glass w=workers[i];
+            if(w.Stopping){DropAt(i);continue;}
+            bool keep=false;
+            try{keep=w.Tick(false);}catch{keep=false;}
+            if(!keep)DropAt(i);
+        }
     }
 
     void RetryStops(){
@@ -1611,7 +1690,7 @@ sealed class Host {
         long now=clock.ElapsedMilliseconds;
         if(exiting){RetryStops();if(workers.Count==0)FinishExit();else if(updatePanel!=null)updatePanel();return;}
         if(paused){
-            RetryStops();
+            ExitAll();
         }else{
             ProcessArrivals();
             if(now>=nextScan||gate.ScanDue){
@@ -1624,14 +1703,16 @@ sealed class Host {
             for(int i=workers.Count-1;i>=0;i--){
                 Glass w=workers[i];
                 if(w.Stopping){DropAt(i);continue;}
+                bool eligible=false;
+                try{eligible=Glass.IsEligible(w.TargetHandle)&&Glass.Ready(w.TargetHandle,gate);}catch{}
                 bool keep=false;
-                try{keep=Glass.IsEligible(w.TargetHandle)&&Glass.Ready(w.TargetHandle,gate)&&w.Tick();}catch{keep=false;}
+                try{keep=w.Tick(eligible);}catch{keep=false;}
                 if(!keep)DropAt(i);
             }
         }
         // Notifications are immediate. The timer catches missed events and
         // the final frame after snapping, resizing or keyboard movement.
-        int interval=workers.Exists(w=>w.Tracking||w.Revealing||w.PointerMoving)?15:24;
+        int interval=workers.Exists(w=>w.Tracking||w.Revealing||w.Exiting||w.PointerMoving)?15:24;
         if(timer.Interval!=interval)timer.Interval=interval;
         if(now>=nextPanelUpdate){
             nextPanelUpdate=now+250;

@@ -4,6 +4,11 @@
 
 ---
 
+## v2.0.13 — 渐退退出与 60ms 保持 / Soft exit animation
+
+- 所有常规撤除玻璃层的路径改为统一退出动画：先保持原透明度 60 毫秒无任何变化，再于 220 毫秒内非线性平滑淡出（总计 280 毫秒）；恢复时可原位取消或反向缓动，避免短暂抖动导致拆层重建。
+- Unify glass teardown into a reversible exit animation: hold opacity unchanged for 60 ms, then ease out smoothly over 220 ms (280 ms total). Recovering during the hold makes zero alpha change; recovering mid-fade eases back in place without rebuilding the DComp scene.
+
 ## v2.0.12 — 透明样式恢复 / Opacity recovery
 
 - 窗口短暂丢失透明样式时保留现有玻璃层。持续 100 毫秒后尝试原位恢复，避免重新淡入。保留最大化适配和全屏排除。

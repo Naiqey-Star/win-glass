@@ -78,6 +78,29 @@ internal static class GlassAutoTests {
             Assert(smooth&&Glass.RevealOpacity(percent,0)==255&&prev==InvokeAlpha(percent)&&
                 Glass.RevealOpacity(percent,500)==prev,"300ms entrance "+percent+"%");
         }
+        Assert(Glass.ExitHoldMs==60&&Glass.ExitMs<=300,"exit hold 60ms and total <= 300ms");
+        foreach(var pair in new[]{new[]{77,255},new[]{204,177},new[]{255,177}}){
+            int start=pair[0],end=pair[1],dir=Math.Sign(end-start),prev=start;
+            bool held=true,smooth=true;
+            for(int ms=0;ms<=Glass.ExitMs;ms++){
+                int next=Glass.ExitOpacity(start,end,ms);
+                if(ms<=Glass.ExitHoldMs&&next!=start)held=false;
+                if(dir>0&&(next<prev||next-prev>3))smooth=false;
+                if(dir<0&&(next>prev||prev-next>3))smooth=false;
+                prev=next;
+            }
+            Assert(held&&smooth&&prev==end&&Glass.ExitOpacity(start,end,500)==end,
+                "exit curve "+start+"->"+end);
+        }
+        {
+            int resumeFrom=190,dest=InvokeAlpha(70),prev=resumeFrom;bool smooth=true;
+            for(int ms=0;ms<=300;ms++){
+                int next=Glass.RevealOpacity(resumeFrom,70,ms);
+                if(next>prev||prev-next>2)smooth=false;
+                prev=next;
+            }
+            Assert(smooth&&Glass.RevealOpacity(resumeFrom,70,0)==resumeFrom&&prev==dest,"mid-fade resume curve");
+        }
         var defaults=new Settings();
         Assert(!defaults.Protect&&defaults.Radius==5&&defaults.Alpha==25&&defaults.Mode==0,"compact appearance defaults");
         foreach(var assembly in typeof(Glass).Assembly.GetReferencedAssemblies())
@@ -520,6 +543,16 @@ internal static class GlassAutoTests {
                     SetStyle(hi,-20,Style(hi,-20)&~0x80000);
                     plain.Tick();Pump(125);
                     Assert(plain.Tick()&&plain.Handle==scene&&Alpha(hi)==beforeAlpha,"persistent style loss repaired in place");
+                    Assert(plain.Tick(false)&&plain.Exiting&&plain.Handle==scene&&Alpha(hi)==beforeAlpha,"exit hold keeps scene and alpha unchanged");
+                    Pump(30);
+                    Assert(plain.Tick(false)&&Alpha(hi)==beforeAlpha,"exit hold keeps alpha unchanged within 60ms");
+                    Assert(plain.Tick(true)&&!plain.Exiting&&!plain.Revealing&&plain.Handle==scene&&Alpha(hi)==beforeAlpha,"recovery within 60ms cancels exit without reveal");
+                    Assert(plain.Tick(false)&&plain.Exiting,"begin soft exit for mid-fade recovery");
+                    Pump(165);
+                    Assert(plain.Tick(false)&&plain.Handle==scene&&Alpha(hi)>beforeAlpha&&Alpha(hi)<255,"soft exit fades alpha nonlinearly after 60ms");
+                    Assert(plain.Tick(true)&&!plain.Exiting&&plain.Revealing&&plain.Handle==scene,"mid-fade recovery keeps scene and eases back");
+                    Pump(320);plain.Tick(true);
+                    Assert(!plain.Revealing&&Alpha(hi)==beforeAlpha,"mid-fade recovery returns to target alpha");
                     Pump(120);
                     // Four independently sized moving circles over a fine stripe pattern.
                     // Scan the flat pixels inside and around the animated dirty rectangles.
@@ -567,6 +600,9 @@ internal static class GlassAutoTests {
                     Assert(plain.TestHasCopy&&plain.TestCalibrated,"first opt-in builds foreground on demand");
                     plainSettings.Protect=false;plain.RefreshProtection();Pump(100);
                     Assert(!plain.TestHasCopy&&plain.Tick(),"opt-out releases full effect tree");
+                    Assert(plain.Tick(false)&&plain.Exiting,"begin full soft exit");
+                    Pump(300);
+                    Assert(!plain.Tick(false)&&plain.Stop()&&(Style(hi,-20)&0x80000)==0,"full soft exit completes and restores window");
                 }finally{
                     plain.Stop();
                     SetStyle(lo,-20,ex);
