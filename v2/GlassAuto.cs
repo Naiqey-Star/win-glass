@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.9"; }
+static class Release { internal const string Version="2.0.10"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -65,6 +65,36 @@ class TrayForm : Form {
     }
 }
 
+// One observation per visible lifetime, shared by discovery and every backdrop.
+// This runs on the UI thread. Moving, activating or resizing does not restart it.
+sealed class WindowGate {
+    internal const int DelayMs=100;
+    struct Entry { public uint pid,thread; public long since; }
+    readonly Dictionary<IntPtr,Entry> seen=new Dictionary<IntPtr,Entry>();
+    readonly Stopwatch clock=Stopwatch.StartNew();
+    long next=long.MaxValue;
+    internal bool Ready(IntPtr h,uint pid,uint thread){
+        return Observe(h,pid,thread,clock.ElapsedMilliseconds);
+    }
+    internal bool Observe(IntPtr h,uint pid,uint thread,long now){
+        if(thread==0||pid==0)return false;
+        Entry e;
+        if(!seen.TryGetValue(h,out e)||e.pid!=pid||e.thread!=thread){
+            e=new Entry{pid=pid,thread=thread,since=now};
+            seen[h]=e;
+        }
+        if(now-e.since>=DelayMs)return true;
+        next=Math.Min(next,e.since+DelayMs);
+        return false;
+    }
+    internal bool ScanDue{get{return clock.ElapsedMilliseconds>=next;}}
+    internal void Forget(IntPtr h){seen.Remove(h);}
+    internal void BeginScan(){next=long.MaxValue;}
+    internal void Prune(HashSet<IntPtr> visible){
+        foreach(var h in new List<IntPtr>(seen.Keys))if(!visible.Contains(h))Forget(h);
+    }
+}
+
 class Glass : TrayForm {
 
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int l,t,r,b; }
@@ -89,7 +119,8 @@ class Glass : TrayForm {
     protected override bool ShowWithoutActivation {get{return true;}}
     protected override void OnPaintBackground(PaintEventArgs e){}
     readonly Settings cfg;
-    public Glass(Settings settings){cfg=settings;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;}
+    readonly WindowGate gate;
+    public Glass(Settings settings,WindowGate gate=null){cfg=settings;this.gate=gate;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;}
 
     // Win11 compositor interop, x64 only. Select the fill once, then DWM does the per-frame work.
     // The live stack has two parts: the blurred lower windows, then an aligned copy
@@ -137,7 +168,8 @@ class Glass : TrayForm {
     bool customRegion;
     long nextShape;
     Point previousPointer;
-    bool alternateActive;
+    float baseSigma;
+    bool refreshPhase;
     internal bool PointerMoving{get;private set;}
     internal static int Corner(int pref,int style,bool square,uint dpi){
         if(square||pref==1||(pref==0&&(style&0x00C40000)==0))return 0;
@@ -194,23 +226,42 @@ class Glass : TrayForm {
         // Local animation invalidations can leave stale tiles even with a stationary
         // pointer. Refresh on the existing timer, never on every location callback.
         long now=clock.ElapsedMilliseconds;
-        // A new scene or sigma already invalidates the input. Do not swap its
-        // filter in the same transaction as a lower layer's opacity change.
         if(!PointerMoving&&!wasMoving&&(sceneChanged||now<nextRefresh))return false;
+        if(!cfg.Protect&&sceneChanged)return false;
         nextRefresh=now+24;
-        alternateActive=!alternateActive;
-        Check(Call<WithPtr>(root,10)(root,alternateActive?alternate:blur),"Refresh Gaussian");
+        refreshPhase=!refreshPhase;
+        // The optional matte has its own blur/shadow kernels. Keep its original
+        // refresh path so that their radii never interact with a sigma nudge.
+        if(cfg.Protect){
+            Check(Call<WithPtr>(root,10)(root,refreshPhase?alternate:blur),"Refresh protected Gaussian");
+            return true;
+        }
+        // Keep the same effect attached across occlusion changes. Invalidate
+        // the whole input in place, well below the stacked-layer separation.
+        // Stay on the same side of integer kernel-size boundaries.
+        Check(Call<WithFloat>(blur,5)(blur,refreshPhase ? baseSigma-.001f : baseSigma),"Refresh Gaussian");
         return true;
     }
     Rectangle last;
     int lastRadius=-1;
-    void Commit(){Check(Call<Method>(device,3)(device),"Commit");}
+    // Detach visuals in the same transaction that installs their replacements.
+    // Unregistering a live thumbnail first can expose the desktop for a frame.
+    readonly List<Surface> retired=new List<Surface>();
+    void ReleaseRetired(){
+        foreach(var layer in retired)layer.Free();
+        retired.Clear();
+    }
+    void Commit(){
+        Check(Call<Method>(device,3)(device),"Commit");
+        ReleaseRetired();
+    }
     void Shutdown(){
         Unwatch();
+        ReleaseRetired();
         foreach(var layer in layers)layer.Free();
         layers.Clear();hasWE=false;
         FreeForeground();Drop(ref viewport);Drop(ref clip);Drop(ref root);Drop(ref blur);Drop(ref alternate);
-        alternateActive=false;PointerMoving=false;corner=-1;nextShape=0;nextRefresh=0;
+        refreshPhase=false;PointerMoving=false;corner=-1;nextShape=0;nextRefresh=0;
         Drop(ref output);Drop(ref d3);Drop(ref device);
         last=Rectangle.Empty;lastRadius=-1;calibrated=false;depth=0;
     }
@@ -316,7 +367,9 @@ class Glass : TrayForm {
             case "Tao Thread Event Target":case "SysShadow":case "tooltips_class32":case "#32768":
                 return true;
         }
-        return (ex&0x08000000)!=0&&(ex&(0x80|0x20))!=0;
+        // Click-through layered sprites may be activatable (e.g. a floating
+        // Chromium tool), even when they are never usable as a background.
+        return (ex&0x08000000)!=0&&(ex&(0x80|0x20))!=0 || (ex&0x80020)==0x80020;
     }
     static bool InputHelper(IntPtr h,string cls){
         if(IsHelperClass(cls,Style(h,-20)))return true;
@@ -359,7 +412,7 @@ class Glass : TrayForm {
         while(w!=Z && --limit>0){
             IntPtr below=GetWindow(w,2);
             Rect wr;
-            uint id=0;GetWindowThreadProcessId(w,out id);
+            uint id;uint thread=GetWindowThreadProcessId(w,out id);
             TrayForm local=id==selfPid?Control.FromHandle(w) as TrayForm:null;
             Glass glass=local as Glass;
             bool includeLocal=local!=null&&!(local is HostForm)&&
@@ -372,7 +425,8 @@ class Glass : TrayForm {
                 bool worker=cls=="WorkerW",shell=cls=="Progman";
                 bool wallpaper=(worker||shell)&&HasWallpaperEngine(w);
                 bool icons=worker&&!wallpaper&&FindWindowEx(w,Z,"SHELLDLL_DefView",null)!=Z;
-                if(!icons&&(includeLocal||worker||shell||!InputHelper(w,cls))){
+                if(!icons&&(includeLocal||worker||shell||
+                    (!InputHelper(w,cls)&&(gate==null||gate.Ready(w,id,thread))))){
                     Rectangle rect=Rectangle.FromLTRB(wr.l,wr.t,wr.r,wr.b);
                     byte opacity=255;int key,flags;byte a;
                     // Original alpha is only for restoring the target on detach.
@@ -399,7 +453,7 @@ class Glass : TrayForm {
         if(changed){
             depth=0;foreach(var layer in next)if(layer.glass!=null)depth++;
             Check(Call<Method>(root,18)(root),"RemoveAll");
-            foreach(var old in layers)if(!next.Contains(old))old.Free();
+            foreach(var old in layers)if(!next.Contains(old))retired.Add(old);
             layers.Clear();layers.AddRange(next);
             layerHandles.Clear();
             foreach(var layer in next)layerHandles.Add(layer.hwnd);
@@ -437,7 +491,7 @@ class Glass : TrayForm {
                     Check(Call<Add>(root,16)(root,replacement.visual,1,layer.visual),"Insert resized layer");
                     Check(Call<WithPtr>(root,17)(root,layer.visual),"Remove previous layer");
                 }catch{replacement.Free();throw;}
-                layer.Free();
+                retired.Add(layer);
                 layers[i]=layer=replacement;
             }
             Place(layer.visual,r.l,r.t);
@@ -482,9 +536,10 @@ class Glass : TrayForm {
             }
             if(radius!=lastRadius||depth!=priorDepth){
                 if(depth!=priorDepth)UpdateShadowRadius();
-                float sigma=radius==0?0f:radius+Math.Min(depth,6)*.04f;
-                Check(Call<WithFloat>(blur,5)(blur,sigma),"Sigma");
-                Check(Call<WithFloat>(alternate,5)(alternate,sigma),"Refresh sigma");
+                baseSigma=radius==0?0f:radius+Math.Min(depth,6)*.04f;
+                if(!cfg.Protect)refreshPhase=false;
+                Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
+                Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
             }
             if(geometry){
                 movingUntil=now+MotionTailMs;
@@ -868,6 +923,9 @@ class Glass : TrayForm {
     }
     internal void RefreshProtection(){
         if(stopping||!Same())return;
+        refreshPhase=false;
+        Check(Call<WithPtr>(root,10)(root,blur),"Restore primary blur");
+        Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Restore radius");
         if(!cfg.Protect){
             if(stack!=Z){
                 // Reparent the backdrop before releasing every foreground resource.
@@ -941,10 +999,25 @@ class Glass : TrayForm {
         if(IsFullscreen(h))return false;
         return true;
     }
-    internal static List<IntPtr> FindWindows(){
+    internal static List<IntPtr> FindWindows(WindowGate gate){
         var list=new List<IntPtr>();
-        EnumWindows((h,l)=>{if(IsEligible(h))list.Add(h);return true;},Z);
+        var visible=new HashSet<IntPtr>();
+        gate.BeginScan();
+        bool complete=EnumWindows((h,l)=>{
+            if(!IsWindowVisible(h)||IsIconic(h)||Cloaked(h))return true;
+            uint pid;uint tid=GetWindowThreadProcessId(h,out pid);
+            if(tid!=0&&pid!=selfPid){
+                visible.Add(h);
+                if(gate.Ready(h,pid,tid)&&IsEligible(h))list.Add(h);
+            }
+            return true;
+        },Z);
+        if(complete)gate.Prune(visible);
         return list;
+    }
+    internal static bool Ready(IntPtr h,WindowGate gate){
+        uint pid;uint tid=GetWindowThreadProcessId(h,out pid);
+        return gate.Ready(h,pid,tid);
     }
     internal static bool HasVisiblePoint(IntPtr h){
         Rect r;if(!GetWindowRect(h,out r))return false;
@@ -1019,14 +1092,20 @@ sealed class WindowArrival : IDisposable {
     IntPtr objects,foreground;
     bool posted,disposed;
     internal bool Active{get{return objects!=IntPtr.Zero&&foreground!=IntPtr.Zero;}}
-    internal WindowArrival(IntPtr receiver,uint pid=0){
-        this.receiver=receiver;proc=OnEvent;
+    readonly WindowGate gate;
+    internal WindowArrival(IntPtr receiver,WindowGate gate,uint pid=0){
+        this.receiver=receiver;this.gate=gate;proc=OnEvent;
         // WINEVENT_OUTOFCONTEXT | SKIPOWNPROCESS, on the UI message-pump thread.
-        objects=SetWinEventHook(0x8000,0x8002,IntPtr.Zero,proc,pid,0,2);
+        objects=SetWinEventHook(0x8000,0x8003,IntPtr.Zero,proc,pid,0,2);
         foreground=SetWinEventHook(3,3,IntPtr.Zero,proc,pid,0,2);
     }
     void OnEvent(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time){
-        if(disposed||hwnd==IntPtr.Zero||obj!=0||child!=0||ev==0x8001||GetAncestor(hwnd,2)!=hwnd)return;
+        if(disposed||hwnd==IntPtr.Zero||obj!=0||child!=0)return;
+        if(ev==0x8001||ev==0x8003){
+            gate.Forget(hwnd);pending.Remove(hwnd);return;
+        }
+        if(GetAncestor(hwnd,2)!=hwnd)return;
+        if(ev==0x8000)gate.Forget(hwnd);
         // Prefer the latest foreground/visible hint. Never render in native callbacks.
         pending.Remove(hwnd);pending.Insert(0,hwnd);
         if(pending.Count>64)pending.RemoveAt(pending.Count-1);
@@ -1205,6 +1284,7 @@ sealed class Host {
         cfg=Settings.Load(path);
     }
     readonly List<Glass> workers=new List<Glass>();
+    readonly WindowGate gate=new WindowGate();
     readonly Dictionary<IntPtr,long> retry=new Dictionary<IntPtr,long>();
     readonly Dictionary<IntPtr,int> failures=new Dictionary<IntPtr,int>();
     WindowArrival arrival;
@@ -1227,7 +1307,7 @@ sealed class Host {
         window.Shortcut=new PauseKey(hwnd,settingsPath);
         CreateTray();
         CreatePanel();
-        arrival=new WindowArrival(hwnd);
+        arrival=new WindowArrival(hwnd,gate);
         timer.Tick+=(s,e)=>Tick();
         timer.Start();
         nextScan=0;
@@ -1445,7 +1525,7 @@ sealed class Host {
         if(scanning||paused||exiting)return;
         scanning=true;
         try{
-            if(found==null)found=Glass.FindWindows();
+            if(found==null)found=Glass.FindWindows(gate);
             var current=new HashSet<IntPtr>();
             foreach(var w in workers)current.Add(w.TargetHandle);
             int attempted=0;
@@ -1453,7 +1533,7 @@ sealed class Host {
 #if WIN_GLASS_TEST
                 if(testAllowed!=null&&!testAllowed.Contains(h))continue;
 #endif
-                if(current.Contains(h)||!Glass.IsEligible(h))continue;
+                if(current.Contains(h)||!Glass.IsEligible(h)||!Glass.Ready(h,gate))continue;
                 long at;
                 if(retry.TryGetValue(h,out at)&&now<at)continue;
                 if(attempted>=MaxStartsPerPass)break;
@@ -1462,7 +1542,7 @@ sealed class Host {
                 attempted++;
                 Glass w=null;
                 try{
-                    w=new Glass(cfg);
+                    w=new Glass(cfg,gate);
                     if(!w.Start(h,Math.Max(2,255-cfg.Alpha*255/100))){
                         RetrySoon(h,clock.ElapsedMilliseconds);
                         RetainOrDispose(w);
@@ -1487,7 +1567,7 @@ sealed class Host {
     int testPollInterval=FallbackInterval;
     internal void FixtureStart(uint pid,HashSet<IntPtr> allowed,Action<IntPtr> attached,bool useEvents=true,int interval=FallbackInterval){
         testAllowed=allowed;Glass.testEligibleFixtures=allowed;testAttached=attached;window=new HostForm();window.SetHandler(OnCommand);
-        if(useEvents)arrival=new WindowArrival(window.Handle,pid);testPollInterval=interval;nextScan=clock.ElapsedMilliseconds+interval;
+        if(useEvents)arrival=new WindowArrival(window.Handle,gate,pid);testPollInterval=interval;nextScan=clock.ElapsedMilliseconds+interval;
         timer.Tick+=(s,e)=>Tick();timer.Start();
     }
     internal void FixtureStop(){timer.Stop();if(arrival!=null){arrival.Dispose();arrival=null;}RetryStops();if(window!=null)window.Dispose();}
@@ -1507,7 +1587,7 @@ sealed class Host {
             RetryStops();
         }else{
             ProcessArrivals();
-            if(now>=nextScan){
+            if(now>=nextScan||gate.ScanDue){
 #if WIN_GLASS_TEST
                 nextScan=now+testPollInterval;
 #else
@@ -1518,7 +1598,7 @@ sealed class Host {
                 Glass w=workers[i];
                 if(w.Stopping){DropAt(i);continue;}
                 bool keep=false;
-                try{keep=Glass.IsEligible(w.TargetHandle)&&w.Tick();}catch{keep=false;}
+                try{keep=Glass.IsEligible(w.TargetHandle)&&Glass.Ready(w.TargetHandle,gate)&&w.Tick();}catch{keep=false;}
                 if(!keep)DropAt(i);
             }
         }

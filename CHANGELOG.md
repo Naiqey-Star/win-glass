@@ -4,6 +4,17 @@
 
 ---
 
+## v2.0.10 — 悬浮窗过滤 / Overlay filtering
+
+- 新窗口连续可见 100 毫秒后才参与玻璃效果和背景取样。拖动和缩放不需要重新等待。
+- 过滤鼠标穿透的分层浮窗，调整模糊刷新方式，减少悬浮工具和光标附近短暂露出未模糊背景的问题。
+
+New windows must stay visible for 100 ms before WinGlass applies glass or includes them in the backdrop. Moving and resizing remain immediate. Click-through layered overlays are excluded and default blur now refreshes in place to reduce flicker.
+
+已知限制：应用内部自行绘制的元素无法单独过滤。开启实验性前景保护后，两层窗口叠放时，已消失的图形仍可能短暂留下偏暗区域。此现象在 v2.0.9 和 v2.0.10 的 4 px、69% 透出测试中均有出现。
+
+The filter covers separate windows only. With experimental protection enabled, an erased shape may briefly leave a dark patch in stacked windows. Reproduced in both v2.0.9 and v2.0.10.
+
 ## v2.0.9 — 首页更新 / README refresh
 
 精简项目介绍，重新绘制开启前后的对比图。程序功能不变。

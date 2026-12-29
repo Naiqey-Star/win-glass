@@ -49,6 +49,14 @@ internal static class GlassAutoTests {
     static int Dist(Color a,Color b){return Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B);}
     static int InvokeAlpha(int percent){return (int)typeof(Glass).GetMethod("NativeAlpha",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{percent});}
     static void Pure(){
+        var gate=new WindowGate();var h=(IntPtr)37;
+        Assert(!gate.Observe(h,1,2,10)&&!gate.Observe(h,1,2,109)&&gate.Observe(h,1,2,110),"100 ms continuous visibility including repeated notifications");
+        gate.Forget(h);
+        Assert(!gate.Observe(h,1,2,111)&&!gate.Observe(h,1,2,210)&&gate.Observe(h,1,2,211),"hidden and reshown window waits again");
+        Assert(!gate.Observe(h,1,3,212)&&!gate.Observe(h,2,3,312),"handle reuse restarts wait");
+        gate.Prune(new HashSet<IntPtr>());
+        Assert(!gate.Observe(h,2,3,800),"polling forgets missing windows");
+        Assert(Glass.IsHelperClass("CatCursorSpriteWnd",0x80800A8)&&Glass.IsHelperClass("Chrome_WidgetWin_1",0x2800A8),"click-through cursor and floating tools excluded");
         Assert(Glass.Corner(2,0,false,96)==8&&Glass.Corner(3,0,false,144)==6,"round and small DPI-scaled corners");
         Assert(Glass.Corner(2,0,true,96)==0&&Glass.Corner(1,0xCF0000,false,96)==0&&Glass.Corner(0,0,false,96)==0,"maximized, opt-out and borderless corners");
         Assert(Glass.IsHelperClass("IME",0)&&Glass.IsHelperClass("MSCTFIME UI",0)&&Glass.IsHelperClass("CandidateWindow",0),"input helpers excluded");
@@ -114,6 +122,7 @@ internal static class GlassAutoTests {
             if(m.Msg==0x8012){Invalidate(new Rectangle(m.WParam.ToInt32(),75,32,32));Update();return;}
             if(m.Msg==0x800E&&marked){Controls[0].Text="输入测试 "+m.WParam.ToInt32();Update();return;}
             if(m.Msg==0x800D){lowerMark=m.WParam!=Z;Invalidate();Update();return;}
+            if(m.Msg==0x800F){Hide();return;}
             if(m.Msg==0x800C){Show();KeepAtFront(Handle);Activate();Update();return;}
             if(m.Msg==0x800B){BackColor=m.WParam.ToInt32()==1?Color.FromArgb(225,25,35):Color.FromArgb(25,205,40);Invalidate();Update();return;}
             base.WndProc(ref m);
@@ -212,7 +221,7 @@ internal static class GlassAutoTests {
         PublishHandles(ready,a.Handle.ToInt64()+"|"+b.Handle.ToInt64()+"|"+ground.Handle.ToInt64());
         var ctx=new ApplicationContext();
         int closed=0;EventHandler finish=(s,e)=>{if(++closed>=3)ctx.ExitThread();};ground.FormClosed+=(s,e)=>finish(s,e);a.FormClosed+=(s,e)=>finish(s,e);b.FormClosed+=(s,e)=>finish(s,e);
-        var timeout=new System.Windows.Forms.Timer{Interval=40000};timeout.Tick+=(s,e)=>{timeout.Stop();a.Close();b.Close();ground.Close();ctx.ExitThread();};timeout.Start();
+        var timeout=new System.Windows.Forms.Timer{Interval=65000};timeout.Tick+=(s,e)=>{timeout.Stop();a.Close();b.Close();ground.Close();ctx.ExitThread();};timeout.Start();
         Application.Run(ctx);
     }
     static void LatencyFixture(string ready){
@@ -236,9 +245,18 @@ internal static class GlassAutoTests {
             var parts=File.ReadAllText(ready).Split('|');ground=(IntPtr)long.Parse(parts[0]);h=(IntPtr)long.Parse(parts[1]);
             host=new Host();host.FixtureStart((uint)child.Id,new HashSet<IntPtr>{h},hw=>{if(hw==h&&sw!=null)elapsed=sw.ElapsedMilliseconds;},useEvents,useEvents?Host.FallbackInterval:350);
             Assert(!useEvents||host.FixtureHooksActive,"event hooks registered for isolated fixture");
-            Pump(15);sw=Stopwatch.StartNew();PostMessage(h,0x800C,Z,Z);
+            Pump(15);sw=Stopwatch.StartNew();
+            if(useEvents){
+                PostMessage(h,0x800C,Z,Z);
+                while(!IsWindowVisible(h)&&sw.ElapsedMilliseconds<1000)Application.DoEvents();
+                bool shown=IsWindowVisible(h);
+                Pump(20);PostMessage(h,0x800F,Z,Z);Pump(145);
+                Assert(shown&&elapsed<0&&!IsWindowVisible(h)&&(Style(h,-20)&Layer)==0,"short popup never made transparent");
+                sw.Restart();
+            }
+            PostMessage(h,0x800C,Z,Z);
             while(elapsed<0&&sw.ElapsedMilliseconds<2500)Pump(10);
-            Assert(elapsed>=0&&(Style(h,-20)&Layer)!=0&&Alpha(h)>=0,"newly shown window actually attaches and receives target opacity");
+            Assert(elapsed>=WindowGate.DelayMs&&(Style(h,-20)&Layer)!=0&&Alpha(h)>=0,"persistent window attaches after stability delay");
             Console.WriteLine((useEvents?"EVENT+100ms":"SIMULATED 350ms polling baseline")+" show request to live attach: "+elapsed+" ms");
             return elapsed;
         }finally{if(host!=null)host.FixtureStop();if(h!=Z&&IsWindow(h))PostMessage(h,0x10,Z,Z);if(ground!=Z&&IsWindow(ground))PostMessage(ground,0x10,Z,Z);
@@ -250,7 +268,7 @@ internal static class GlassAutoTests {
         Assert(Host.RetryDelay(1)==60&&Host.RetryDelay(2)==120&&Host.RetryDelay(6)<=1500,"readiness retry is fast and bounded");
         var baseline=new List<long>();var fast=new List<long>();
         for(int i=0;i<3;i++){baseline.Add(MeasureArrival(false));fast.Add(MeasureArrival(true));}
-        baseline.Sort();fast.Sort();Console.WriteLine("Median baseline="+baseline[1]+" ms, event-driven="+fast[1]+" ms");
+        baseline.Sort();fast.Sort();Console.WriteLine("Median polling="+baseline[1]+" ms, event-driven="+fast[1]+" ms");
         Assert(baseline[0]>=0&&fast[0]>=0&&fast[1]<baseline[1],"event-driven median improves on simulated old polling cadence");
     }
     static void Runtime(bool known,bool requirePixels){
@@ -267,12 +285,17 @@ internal static class GlassAutoTests {
             Glass.testEligibleFixtures=new HashSet<IntPtr>{lo,hi,ground};
             Assert(Glass.IsEligible(lo)&&Glass.IsEligible(hi),"two isolated disposable windows eligible (test whitelist)");
             var rhi=new R();GetWindowRect(hi,out rhi);
-            upper=new Glass(cfg);
+            var gate=new WindowGate();
+            Glass.FindWindows(gate);Pump(130);
+            gate.Forget(lo);
+            upper=new Glass(cfg,gate);
             Assert(known?upper.StartFixture(hi,Color.White):upper.Start(hi,77),"live glass starts on previously non-layered target");
             Assert(Alpha(hi)==255,"starts with no background transmission");
+            Assert(!upper.TestContains(lo),"unconfirmed lower window excluded from first scene");
             Pump(100);upper.Tick();int mid=Alpha(hi);
             Assert(mid<255&&mid>InvokeAlpha(70),"intermediate opacity on the real window: "+mid);
             Pump(215);upper.Tick();
+            Assert(upper.TestContains(lo),"stable lower window included after rescan");
             CheckShellStyle(upper,"glass",true);
             Assert(Alpha(hi)==InvokeAlpha(70),"actual target alpha tracks reveal slider, not forced near-transparent constant");
             Pump(250);upper.Tick();Pump(120);
@@ -410,6 +433,17 @@ internal static class GlassAutoTests {
             SetWindowPos(hi,Z,hiStart.l,hiStart.t,hiStart.Bounds.Width,hiStart.Bounds.Height,0x14);
             Pump(80);lower.Tick();upper.Tick();Pump(260);lower.Tick();upper.Tick();
             Assert(!upper.Tracking&&!lower.Tracking,"motion returns to idle");
+            cfg.Protect=false;cfg.Radius=10;cfg.Alpha=20;
+            lower.RefreshProtection();upper.RefreshProtection();
+            RunStack(lower,upper,400);
+            below=Pixel(outside);alpha=InvokeAlpha(cfg.Alpha);
+            expected=Color.FromArgb(alpha+below.R*(255-alpha)/255,alpha+below.G*(255-alpha)/255,alpha+below.B*(255-alpha)/255);
+            int stackError=0;
+            for(int frameIndex=0;frameIndex<16;frameIndex++){
+                lower.Tick();upper.Tick();Pump(24);
+                stackError=Math.Max(stackError,Dist(expected,Pixel(inside)));
+            }
+            Assert(stackError<25,"unprotected stack at 10px / 20% stays intact, peak error "+stackError);
             upper.FailNextRestoreForTest();
             int lastAlpha=Alpha(hi);Assert(!upper.Stop()&&upper.Stopping&&!upper.Tick()&&Alpha(hi)==lastAlpha,"failed restoration stays pending and does not resume glass");
             Assert(upper.Stop()&&(Style(hi,-20)&Layer)==0,"retry restores originally non-layered window");
@@ -468,6 +502,7 @@ internal static class GlassAutoTests {
                     }
                     Assert(sharp>350&&worst<sharp/3,"rapid pointer over stripe/text pattern: sharp step "+sharp+" peak blurred "+worst);
                     plain.Tick();Assert(!plain.PointerMoving,"stationary pointer leaves fast mode");
+                    CheckSprite(plain,hi);
                     // Four independently sized moving circles over a fine stripe pattern.
                     // Scan the flat pixels inside and around the animated dirty rectangles.
                     int maxError=0,frames=0,dotAlpha=InvokeAlpha(70);
@@ -495,8 +530,13 @@ internal static class GlassAutoTests {
                     }
                     Assert(frames>55&&maxError<20,"stationary pointer animation frames "+frames+" peak error "+maxError);
                     PostMessage(hi,0x8013,Z,Z);
+                    // Re-establish both halves of the controlled stripe scene after
+                    // dismissing the topmost sprite, before testing the corner.
+                    KeepAtFront(ground);KeepAtFront(hi);Pump(180);plain.Tick();
                     plain.SetBackdrop(100);
-                    Point tip=new Point(plain.Left+1,plain.Top+1);
+                    R frame;GetWindowRect(plain.Handle,out frame);
+                    Point tip=new Point(frame.l+1,frame.t+1);
+                    Console.WriteLine("Corner probe "+tip+" frame "+frame.Bounds+" ground "+plain.TestBounds(ground));
                     PostMessage(hi,0x8011,(IntPtr)1,Z);Pump(400);plain.Tick();Pump(120);
                     Color square=Pixel(tip);
                     PostMessage(hi,0x8011,(IntPtr)2,Z);Pump(400);plain.Tick();Pump(120);
@@ -534,6 +574,44 @@ internal static class GlassAutoTests {
             if(lo!=Z&&IsWindow(lo))PostMessage(lo,0x10,Z,Z);if(hi!=Z&&IsWindow(hi))PostMessage(hi,0x10,Z,Z);if(ground!=Z&&IsWindow(ground))PostMessage(ground,0x10,Z,Z);
             if(child!=null){try{if(!child.WaitForExit(3000))child.Kill();}catch{}child.Dispose();}
             try{if(File.Exists(ready))File.Delete(ready);}catch{}
+        }
+    }
+    // A 240px click-through sprite with a small opaque mark. Sample the
+    // transparent part over fine stripes both before and after it moves.
+    static void CheckSprite(Glass glass,IntPtr hi){
+        Point origin=ClientPoint(hi,165,75);
+        int peak=0,deviation=0,visible=0,hidden=0;
+        using(var sprite=new FixturePanel())
+        using(var reference=new Bitmap(100,80))
+        using(var image=new Bitmap(100,80))
+        using(var g=Graphics.FromImage(image)){
+            using(var initial=Graphics.FromImage(reference))
+                initial.CopyFromScreen(origin,Point.Empty,reference.Size);
+            sprite.FormBorderStyle=FormBorderStyle.None;
+            sprite.StartPosition=FormStartPosition.Manual;
+            sprite.Bounds=new Rectangle(origin.X-50,origin.Y-60,240,240);
+            sprite.BackColor=sprite.TransparencyKey=Color.Fuchsia;
+            sprite.Paint+=(s,e)=>e.Graphics.FillEllipse(Brushes.Orange,2,2,12,12);
+            sprite.TopMost=true;
+            IntPtr h=sprite.Handle;
+            SetStyle(h,-20,Style(h,-20)|0x08080020);
+            for(int i=0;i<72;i++){
+                if(i%6<3){
+                    if(!sprite.Visible)sprite.Show();
+                    SetWindowPos(h,new IntPtr(-1),origin.X-24-i%60,origin.Y-40,0,0,0x11);
+                }else sprite.Hide();
+                Application.DoEvents();
+                if(IsWindowVisible(h))visible++;else hidden++;
+                if(!glass.Tick())throw new Exception("lost glass under sprite");
+                DwmFlush();
+                g.CopyFromScreen(origin,Point.Empty,image.Size);
+                for(int y=0;y<80;y+=4)for(int x=1;x<100;x++){
+                    peak=Math.Max(peak,Dist(image.GetPixel(x-1,y),image.GetPixel(x,y)));
+                    deviation=Math.Max(deviation,Dist(image.GetPixel(x,y),reference.GetPixel(x,y)));
+                }
+            }
+            Assert(deviation<20,"no unexpected transparency under sprite, peak RGB distance "+deviation);
+            Assert(visible==36&&hidden==36&&peak<70,"72 moving sprite samples across show/hide, peak stripe contrast "+peak);
         }
     }
     [STAThread] static int Main(string[] args){
