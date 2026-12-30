@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.14"; }
+static class Release { internal const string Version="2.0.15"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -291,6 +291,7 @@ class Glass : TrayForm {
     static readonly EventProc geometryEvent=GeometryChanged;
     static IntPtr geometryHook;
     bool queued,syncing,lowerChanged;
+    internal bool FrameDriven,PositionPending;
     const int Reposition=0x8031;
     const int MotionTailMs=180;
     long movingUntil;
@@ -304,7 +305,8 @@ class Glass : TrayForm {
                 if(!g.layerHandles.Contains(win))continue;
                 g.lowerChanged=true;
             }
-            if(!g.queued)g.queued=PostMessage(g.Handle,Reposition,Z,Z);
+            if(g.FrameDriven)g.PositionPending=true;
+            else if(!g.queued)g.queued=PostMessage(g.Handle,Reposition,Z,Z);
         }
     }
     void Watch(){
@@ -962,6 +964,7 @@ class Glass : TrayForm {
     long lostLayerAt=-1;
     internal bool Tick(){return Tick(true);}
     internal bool Tick(bool keepEligible){
+        PositionPending=false;
         if(stopping||!Same()||!IsWindowVisible(target)||IsIconic(target)||Cloaked(target)||ProtectedWindow(target))return false;
         long now=clock.ElapsedMilliseconds;
         if(!keepEligible)return BeginExit(now);
@@ -1342,7 +1345,7 @@ sealed class ShortcutDialog : TrayForm {
 }
 
 sealed class HostForm : TrayForm {
-    internal const int MsgToggle=0x8001,MsgShow=0x8002,MsgExit=0x8003,MsgArrival=0x8004;
+    internal const int MsgToggle=0x8001,MsgShow=0x8002,MsgExit=0x8003,MsgArrival=0x8004,MsgFrame=0x8005;
     Action<int> handler;
     internal PauseKey Shortcut;
     internal bool Editing;
@@ -1360,7 +1363,42 @@ sealed class HostForm : TrayForm {
         if(m.Msg==MsgShow){if(handler!=null)handler(2);return;}
         if(m.Msg==MsgExit){if(handler!=null)handler(3);return;}
         if(m.Msg==MsgArrival){if(handler!=null)handler(4);return;}
+        if(m.Msg==MsgFrame){if(handler!=null)handler(5);return;}
         base.WndProc(ref m);
+    }
+}
+
+// Only the wait runs off-thread. All HWND and visual updates stay on the UI thread.
+sealed class FrameClock : IDisposable {
+    [DllImport("dcomp.dll")]static extern int DCompositionWaitForCompositorClock(uint count,IntPtr events,uint timeout);
+    [DllImport("user32")]static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
+    readonly ManualResetEvent active=new ManualResetEvent(false);
+    readonly Thread thread;
+    readonly IntPtr hwnd;
+    volatile bool stopped;
+    int pending;
+    internal FrameClock(IntPtr destination){
+        hwnd=destination;
+        thread=new Thread(Wait){IsBackground=true,Name="WinGlass compositor clock"};
+        thread.Start();
+    }
+    internal void Enable(bool enabled){if(enabled)active.Set();else active.Reset();}
+    internal void Acknowledge(){Interlocked.Exchange(ref pending,0);}
+    void Wait(){
+        try{
+            while(active.WaitOne()&&!stopped){
+                if(DCompositionWaitForCompositorClock(0,IntPtr.Zero,80)!=0){
+                    // Display asleep, session changing or timeout. Avoid a busy loop.
+                    Thread.Sleep(100);continue;
+                }
+                if(!stopped&&active.WaitOne(0)&&Interlocked.Exchange(ref pending,1)==0&&
+                    !PostMessage(hwnd,HostForm.MsgFrame,IntPtr.Zero,IntPtr.Zero))Acknowledge();
+            }
+        }catch(EntryPointNotFoundException){}catch(DllNotFoundException){}
+    }
+    public void Dispose(){
+        stopped=true;active.Set();
+        if(thread.Join(250))active.Dispose();
     }
 }
 
@@ -1387,6 +1425,38 @@ sealed class Host {
     Action updatePanel;
     bool paused,exiting;
     long nextScan,nextPanelUpdate;
+    FrameClock frames;
+    long lastSignal=-1000,lastTick=-1000;
+    bool ticking,fast;
+    void StartFrames(){
+        frames=new FrameClock(window.Handle);
+        timer.Tick+=(s,e)=>{
+            if(workers.Count==0||clock.ElapsedMilliseconds-lastSignal>=65)RunTick(false);
+        };
+        timer.Start();
+    }
+    void RunTick(bool signal){
+        if(ticking||frames==null)return;
+        long now=clock.ElapsedMilliseconds;
+        if(signal){
+            lastSignal=now;
+            if(workers.Count==0||(!fast&&now-lastTick<23&&!workers.Exists(w=>w.PositionPending)))return;
+        }
+        ticking=true;
+        try{
+            lastTick=now;
+            foreach(var w in workers)w.FrameDriven=signal;
+            Tick();
+#if WIN_GLASS_TEST
+            if(fixtureSuspend)return;
+#endif
+            if(frames!=null)frames.Enable(workers.Count!=0);
+        }finally{ticking=false;}
+    }
+    void StopFrames(){
+        timer.Stop();
+        if(frames!=null){frames.Dispose();frames=null;}
+    }
 
     internal void Run(){
         window=new HostForm();
@@ -1396,10 +1466,9 @@ sealed class Host {
         CreateTray();
         CreatePanel();
         arrival=new WindowArrival(hwnd,gate);
-        timer.Tick+=(s,e)=>Tick();
-        timer.Start();
+        StartFrames();
         nextScan=0;
-        try{Application.Run(context);}finally{if(arrival!=null){arrival.Dispose();arrival=null;}}
+        try{Application.Run(context);}finally{StopFrames();if(arrival!=null){arrival.Dispose();arrival=null;}}
         window.Shortcut.Dispose();
     }
 
@@ -1408,6 +1477,9 @@ sealed class Host {
         else if(cmd==2)ShowPanel();
         else if(cmd==3)Exit();
         else if(cmd==4)ProcessArrivals();
+        else if(cmd==5&&frames!=null){
+            try{RunTick(true);}finally{if(frames!=null)frames.Acknowledge();}
+        }
     }
 
     void CreateTray(){
@@ -1667,9 +1739,14 @@ sealed class Host {
     internal void FixtureStart(uint pid,HashSet<IntPtr> allowed,Action<IntPtr> attached,bool useEvents=true,int interval=FallbackInterval){
         testAllowed=allowed;Glass.testEligibleFixtures=allowed;testAttached=attached;window=new HostForm();window.SetHandler(OnCommand);
         if(useEvents)arrival=new WindowArrival(window.Handle,gate,pid);testPollInterval=interval;nextScan=clock.ElapsedMilliseconds+interval;
-        timer.Tick+=(s,e)=>Tick();timer.Start();
+        StartFrames();
     }
-    internal void FixtureStop(){timer.Stop();if(arrival!=null){arrival.Dispose();arrival=null;}RetryStops();if(window!=null)window.Dispose();}
+    internal void FixtureStop(){StopFrames();if(arrival!=null){arrival.Dispose();arrival=null;}RetryStops();if(window!=null)window.Dispose();}
+    internal bool FixtureSynced{get{return workers.Exists(w=>w.FrameDriven);}}
+    internal Glass FixtureWorker{get{return workers.Count==0?null:workers[0];}}
+    internal int FixtureFrames;
+    internal void FixtureSuspendClock(){frames.Enable(false);fixtureSuspend=true;}
+    bool fixtureSuspend;
     internal bool FixtureHooksActive{get{return arrival!=null&&arrival.Active;}}
 #endif
 
@@ -1680,6 +1757,9 @@ sealed class Host {
         else if(!workers.Contains(w))workers.Add(w);
     }
     void Tick(){
+#if WIN_GLASS_TEST
+        if(FixtureSynced)FixtureFrames++;
+#endif
         long now=clock.ElapsedMilliseconds;
         if(exiting){RetryStops();if(workers.Count==0)FinishExit();else if(updatePanel!=null)updatePanel();return;}
         if(paused){
@@ -1703,9 +1783,9 @@ sealed class Host {
                 if(!keep)DropAt(i);
             }
         }
-        // Notifications are immediate. The timer catches missed events and
-        // the final frame after snapping, resizing or keyboard movement.
-        int interval=workers.Exists(w=>w.Tracking||w.Revealing||w.Exiting||w.PointerMoving)?15:24;
+        // Geometry changes bypass idle throttling on the next compositor signal.
+        fast=workers.Exists(w=>w.Tracking||w.Revealing||w.Exiting||w.PointerMoving);
+        int interval=fast?15:24;
         if(timer.Interval!=interval)timer.Interval=interval;
         if(now>=nextPanelUpdate){
             nextPanelUpdate=now+250;

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.15 — 桌面合成器同步 / Compositor clock
+
+- 玻璃效果跟随 Windows 桌面合成器时钟更新。同一帧内的移动和缩放合并处理，静止时降低检查频率。时钟中断时自动切回计时器。
+- 针对透明悬浮窗附近的偶发闪烁进行试验。未更改 MPO 或显示设置，实际显示器上的效果仍需观察。
+- Schedule glass updates on the Windows compositor clock, coalesce geometry changes and fall back to a timer if signals stop. This experiment leaves MPO and display settings unchanged.
+
 ## v2.0.14 — 悬浮窗下的模糊稳定性 / Overlay stability
 
 - 普通模式保持高斯模糊半径稳定，避免光标或悬浮窗移动时反复改变模糊参数。替换下层窗口画面时，等系统处理提交后再释放旧资源。

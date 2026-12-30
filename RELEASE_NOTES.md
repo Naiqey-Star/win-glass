@@ -1,10 +1,10 @@
-# WinGlass v2.0.14 — 悬浮窗下的模糊稳定性 / Overlay stability
+# WinGlass v2.0.15 — 桌面合成器同步 / Compositor clock
 
-Windows 11 x64 · [下载 / Download WinGlass v2.0.14](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.14/WinGlass-v2.0.14-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.14/WinGlass-v2.0.14-x64.exe.sha256)
+Windows 11 x64 · [下载 / Download WinGlass v2.0.15](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.15/WinGlass-v2.0.15-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.15/WinGlass-v2.0.15-x64.exe.sha256)
 
-- 普通模式保持高斯模糊半径稳定，避免光标或悬浮窗移动时反复改变模糊参数。替换下层窗口画面时，等系统处理提交后再释放旧资源。
-- 新增 240×240 像素的透明浮窗测试，检查连续 144 帧中的背景颜色与清晰度。实际应用的偶发闪烁仍需观察。
-- Keep the Gaussian radius stable in normal mode and wait for the compositor to process replacements before releasing old thumbnails. Added a 144-frame per-pixel alpha overlay test.
+- 玻璃效果跟随 Windows 桌面合成器时钟更新。同一帧内的移动和缩放合并处理，静止时降低检查频率。时钟中断时自动切回计时器。
+- 针对透明悬浮窗附近的偶发闪烁进行试验。未更改 MPO 或显示设置，实际显示器上的效果仍需观察。
+- Schedule glass updates on the Windows compositor clock, coalesce geometry changes and fall back to a timer if signals stop. This experiment leaves MPO and display settings unchanged.
 
 已知限制：应用内部自行绘制的元素无法单独过滤。开启实验性前景保护后，两层窗口叠放时，已消失的图形仍可能短暂留下偏暗区域。此现象在 v2.0.9 和 v2.0.10 的 4 px、69% 透出测试中均有出现。
 

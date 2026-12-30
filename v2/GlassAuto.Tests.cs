@@ -242,7 +242,8 @@ internal static class GlassAutoTests {
     static void FixtureMain(string ready){
         var work=Screen.PrimaryScreen.WorkingArea;
         int w=Math.Min(420,work.Width-100),ht=Math.Min(330,work.Height-100);
-        work.Offset(Math.Max(0,work.Width-w-240),Math.Min(60,Math.Max(0,work.Height-ht-135)));
+        int x=Environment.GetEnvironmentVariable("WINGLASS_TEST_LEFT")=="1"?0:Math.Max(0,work.Width-w-240);
+        work.Offset(x,Math.Min(60,Math.Max(0,work.Height-ht-135)));
         var ground=Fixture("WinGlass 09 Test Backdrop",new Rectangle(work.Left+12,work.Top+12,w+170,ht+90),Color.FromArgb(25,55,225));
         var a=Fixture("WinGlass 09 Test Lower",new Rectangle(work.Left+35,work.Top+35,w,ht),Color.FromArgb(25,205,40));
         var b=Fixture("WinGlass Auto Test Upper",new Rectangle(work.Left+180,work.Top+105,w,ht),Color.White,true);
@@ -287,6 +288,19 @@ internal static class GlassAutoTests {
             while(elapsed<0&&sw.ElapsedMilliseconds<2500)Pump(10);
             Assert(elapsed>=WindowGate.DelayMs&&(Style(h,-20)&Layer)!=0&&Alpha(h)>=0,"persistent window attaches after stability delay");
             Console.WriteLine((useEvents?"EVENT+100ms":"SIMULATED 350ms polling baseline")+" show request to live attach: "+elapsed+" ms");
+            if(useEvents&&elapsed>=0){
+                Pump(420);
+                Assert(host.FixtureSynced&&host.FixtureFrames>=5,"compositor drives reveal, ticks="+host.FixtureFrames);
+                R before,after,overlay;GetWindowRect(h,out before);
+                for(int j=1;j<=12;j++)SetWindowPos(h,Z,before.Bounds.X+j,before.Bounds.Y+j,320+j,258+j,0x14);
+                Pump(120);
+                var worker=host.FixtureWorker;
+                Assert(worker!=null&&DwmGetWindowAttribute(h,9,out after,16)==0&&GetWindowRect(worker.Handle,out overlay)&&
+                    overlay.Bounds==after.Bounds,"coalesced move and resize follow final bounds");
+                if(worker!=null)CheckLayeredSprite(worker,h,true);
+                host.FixtureSuspendClock();Pump(210);
+                Assert(!host.FixtureSynced&&host.FixtureWorker!=null,"timer recovers after compositor signals stop");
+            }
             return elapsed;
         }finally{if(host!=null)host.FixtureStop();if(h!=Z&&IsWindow(h))PostMessage(h,0x10,Z,Z);if(ground!=Z&&IsWindow(ground))PostMessage(ground,0x10,Z,Z);
             if(child!=null){try{if(!child.WaitForExit(2000))child.Kill();}catch{}child.Dispose();}
@@ -641,7 +655,7 @@ internal static class GlassAutoTests {
     [DllImport("gdi32")]static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32")]static extern bool DeleteDC(IntPtr dc);
     // Unlike a color key, ULW_ALPHA submits the entire per-pixel sprite each frame.
-    static void CheckLayeredSprite(Glass glass,IntPtr hi){
+    static void CheckLayeredSprite(Glass glass,IntPtr hi,bool hostDriven=false){
         Point origin=ClientPoint(hi,165,75),zero=Point.Empty;
         using(var sprite=new FixturePanel())
         using(var pixels=new Bitmap(240,240))
@@ -664,7 +678,7 @@ internal static class GlassAutoTests {
                     if(!UpdateLayeredWindow(h,Z,ref pos,ref size,dc,ref zero,0,ref blend,2))throw new Exception("ULW_ALPHA");
                     Application.DoEvents();
                     if(i<72)glass.TestPointer=pos;
-                    if(!glass.Tick())throw new Exception("lost scene under ULW_ALPHA");
+                    if(!hostDriven&&!glass.Tick())throw new Exception("lost scene under ULW_ALPHA");
                     DwmFlush();
                     if(!IsFixtureAt(origin,hi,glass.Handle,h))continue;
                     valid++;
@@ -727,6 +741,11 @@ internal static class GlassAutoTests {
         if(args.Length==2&&args[0]=="--fixture"){FixtureMain(args[1]);return 0;}
         if(args.Length==2&&args[0]=="--latency-fixture"){LatencyFixture(args[1]);return 0;}
         if(args.Length>0&&args[0]=="--latency"){Latency();Console.WriteLine("RESULT "+pass+" passed, "+fail+" failed");return fail==0?0:1;}
+        if(args.Length>0&&args[0]=="--flicker"){
+            MeasureArrival(true);
+            Console.WriteLine("RESULT "+pass+" passed, "+fail+" failed");
+            return fail==0?0:1;
+        }
         Pure();
         if(args.Length==0||args[0]!="--pure"){
             using(var host=new HostForm())CheckShellStyle(host,"tray host",false);
