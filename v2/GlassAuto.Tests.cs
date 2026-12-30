@@ -660,7 +660,7 @@ internal static class GlassAutoTests {
     [DllImport("gdi32")]static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32")]static extern bool DeleteDC(IntPtr dc);
     // Unlike a color key, ULW_ALPHA submits the entire per-pixel sprite each frame.
-    static void CheckLayeredSprite(Glass glass,IntPtr hi,bool hostDriven=false){
+    static void CheckLayeredSprite(Glass glass,IntPtr hi,bool hostDriven=false,Action stackTick=null){
         Point origin=ClientPoint(hi,165,75),zero=Point.Empty;
         using(var sprite=new FixturePanel())
         using(var pixels=new Bitmap(240,240))
@@ -684,13 +684,17 @@ internal static class GlassAutoTests {
             int peak=0,contrast=0,valid=0;Size size=pixels.Size;
             try{
                 sprite.Show();
-                for(int i=0;i<144;i++){
+                int count=stackTick==null?144:72;
+                for(int i=0;i<count;i++){
                     var pos=new Point(origin.X-24-(i*7)%80,origin.Y-50);
                     int blend=0x01ff0000;
                     if(!UpdateLayeredWindow(h,Z,ref pos,ref size,dc,ref zero,0,ref blend,2))throw new Exception("ULW_ALPHA");
                     Application.DoEvents();
                     if(i<72)glass.TestPointer=pos;
-                    if(!hostDriven&&!glass.Tick())throw new Exception("lost scene under ULW_ALPHA");
+                    if(stackTick!=null){
+                        if(i%24==12)Thread.Sleep(48);
+                        else stackTick();
+                    }else if(!hostDriven&&!glass.Tick())throw new Exception("lost scene under ULW_ALPHA");
                     DwmFlush();
                     if(!IsFixtureAt(origin,hi,glass.Handle,h))continue;
                     valid++;
@@ -701,7 +705,7 @@ internal static class GlassAutoTests {
                     }
                 }
             }finally{SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);}
-            Assert(valid==144&&peak<20&&contrast<70,"ULW_ALPHA valid="+valid+" peak="+peak+" contrast="+contrast);
+            Assert(valid==(stackTick==null?144:72)&&peak<20&&contrast<70,"ULW_ALPHA valid="+valid+" peak="+peak+" contrast="+contrast);
         }
     }
     // A 240px click-through sprite with a small opaque mark. Sample the
@@ -748,8 +752,67 @@ internal static class GlassAutoTests {
             Assert(visible==36&&hidden==36&&peak<70,"72 moving sprite samples across show/hide, peak stripe contrast "+peak);
         }
     }
+    static void StackFixture(string ready){
+        var work=Screen.PrimaryScreen.WorkingArea;
+        var rect=new Rectangle(Cursor.Position.X<work.Left+work.Width/2?work.Right-360:work.Left+12,
+            Cursor.Position.Y<work.Top+work.Height/2?work.Bottom-260:work.Top+12,340,240);
+        var bg=Fixture("Pattern",rect,Color.FromArgb(25,55,225));
+        var a=Fixture("A",rect,Color.FromArgb(25,205,40));
+        var b=Fixture("B",rect,Color.FromArgb(225,25,35));
+        var c=Fixture("C",rect,Color.White);
+        foreach(var f in new[]{bg,a,b}){f.Show();KeepAtFront(f.Handle);}
+        PublishHandles(ready,bg.Handle.ToInt64()+"|"+a.Handle.ToInt64()+"|"+b.Handle.ToInt64()+"|"+c.Handle.ToInt64());
+        var timeout=new System.Windows.Forms.Timer{Interval=14000};
+        timeout.Tick+=(s,e)=>bg.Close();timeout.Start();Application.Run(bg);
+    }
+    static Color Mix(Color front,Color back,int alpha){
+        int inv=255-alpha;
+        return Color.FromArgb((front.R*alpha+back.R*inv)/255,(front.G*alpha+back.G*inv)/255,(front.B*alpha+back.B*inv)/255);
+    }
+    static void StackFlicker(){
+        string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".stack");
+        var scene=new List<Glass>();IntPtr bg=Z;
+        var cfg=new Settings{Alpha=65,Radius=5,Protect=false};
+        using(var child=Process.Start(new ProcessStartInfo(Application.ExecutablePath,"--stack-fixture \""+path+"\""){UseShellExecute=false,CreateNoWindow=true})){
+            try{
+                var wait=Stopwatch.StartNew();while(!File.Exists(path)&&wait.ElapsedMilliseconds<3500)Pump(15);
+                var handles=Array.ConvertAll(File.ReadAllText(path).Split('|'),x=>(IntPtr)long.Parse(x));
+                bg=handles[0];Pump(140);
+                Action advance=()=>{foreach(var worker in scene)if(!worker.Tick())throw new Exception("Lost stack");};
+                Color expected=Color.FromArgb(25,55,225);
+                for(int i=1;i<=3;i++){
+                    var h=handles[i];if(i==3){
+                        // Dismissing a topmost sprite can promote the background.
+                        KeepAtFront(bg);KeepAtFront(handles[1]);KeepAtFront(handles[2]);
+                        advance();PostMessage(h,0x800C,Z,Z);Pump(180);
+                    }
+                    var top=new Glass(cfg);scene.Add(top);
+                    if(!top.Start(h,255)||!top.SetBackdrop(65))throw new Exception("Stack attachment");
+                    expected=Mix(i==1?Color.FromArgb(25,205,40):i==2?Color.FromArgb(225,25,35):Color.White,expected,Alpha(h));
+                    if(i==1)continue;
+                    advance();Pump(175);advance();Pump(85);
+                    var point=ClientPoint(h,205,105);
+                    Color actual=Pixel(point);
+                    Assert(top.TestIndependent(handles,i)&&IsFixtureAt(point,h,top.Handle)&&Dist(actual,expected)<24,
+                        i+" layers, raw source order and color expected="+expected+" actual="+actual);
+                    PostMessage(bg,0x8010,(IntPtr)1,Z);Pump(110);advance();Pump(80);
+                    Assert(Dist(Pixel(point),actual)>28,"live bottom pattern reaches layer "+i);
+                    CheckLayeredSprite(top,h,false,advance);
+                    PostMessage(bg,0x8010,Z,Z);Pump(95);
+                }
+            }finally{
+                scene.Reverse();foreach(var w in scene){w.Stop();w.Dispose();}
+                if(bg!=Z&&IsWindow(bg))PostMessage(bg,0x10,Z,Z);
+                if(File.Exists(path))File.Delete(path);
+            }
+        }
+    }
     [STAThread] static int Main(string[] args){
         SetProcessDpiAwarenessContext(new IntPtr(-4));Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+        if(args.Length==2&&args[0]=="--stack-fixture"){StackFixture(args[1]);return 0;}
+        if(args.Length==1&&args[0]=="--stack-flicker"){
+            StackFlicker();Console.WriteLine("RESULT "+pass+" passed, "+fail+" failed");return fail==0?0:1;
+        }
         if(args.Length==2&&args[0]=="--fixture"){FixtureMain(args[1]);return 0;}
         if(args.Length==2&&args[0]=="--latency-fixture"){LatencyFixture(args[1]);return 0;}
         if(args.Length>0&&args[0]=="--latency"){Latency();Console.WriteLine("RESULT "+pass+" passed, "+fail+" failed");return fail==0?0:1;}

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.19 — 多层窗口合成 / Single-pass backdrop
+
+- 普通模式按叠放顺序和实际透明度混合原始窗口及桌面，最后统一模糊一次，不再读取下层 WinGlass 玻璃窗口。较深层的轮廓可能比以前稍清晰。实验性前景保护保留原有路径。
+- 仅运行多层频闪专项。双层和三层均验证了透色、底层更新及移动浮窗采样。软件采样无法排除实际显示器上的闪烁。未修改 CatCursor 或 MPO。
+- Normal mode blends original windows in desktop order with their current alpha, then blurs once. Deep layers may look sharper. Experimental foreground protection is unchanged. Two- and three-window overlay checks passed. Physical display flicker remains unverified.
+
 ## v2.0.18 — 撤回离屏合成 / Revert offscreen rendering
 
 - 撤回 v2.0.17 的离屏窗口试验。用户实拍显示悬浮光标和输入法候选栏附近的亮块更加明显。恢复 v2.0.16 的合成方式，保留原有配置。

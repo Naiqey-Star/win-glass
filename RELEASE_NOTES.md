@@ -1,10 +1,10 @@
-# WinGlass v2.0.18 — 撤回离屏合成 / Revert offscreen rendering
+# WinGlass v2.0.19 — 多层窗口合成 / Single-pass backdrop
 
-Windows 11 x64 · [下载 / Download WinGlass v2.0.18](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.18/WinGlass-v2.0.18-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.18/WinGlass-v2.0.18-x64.exe.sha256)
+Windows 11 x64 · [下载 / Download WinGlass v2.0.19](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.19/WinGlass-v2.0.19-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.19/WinGlass-v2.0.19-x64.exe.sha256)
 
-- 撤回 v2.0.17 的离屏窗口试验。用户实拍显示悬浮光标和输入法候选栏附近的亮块更加明显。恢复 v2.0.16 的合成方式，保留原有配置。
-- 此版本用于撤回回归，原有频闪仍可能出现。未更改 CatCursor 或 MPO。
-- Reverts the v2.0.17 offscreen window after reports of worse flashing around overlays and IME candidates. Restores v2.0.16 rendering. The original flicker may still occur.
+- 普通模式按叠放顺序和实际透明度混合原始窗口及桌面，最后统一模糊一次，不再读取下层 WinGlass 玻璃窗口。较深层的轮廓可能比以前稍清晰。实验性前景保护保留原有路径。
+- 仅运行多层频闪专项。双层和三层均验证了透色、底层更新及移动浮窗采样。软件采样无法排除实际显示器上的闪烁。未修改 CatCursor 或 MPO。
+- Normal mode blends original windows in desktop order with their current alpha, then blurs once. Deep layers may look sharper. Experimental foreground protection is unchanged. Two- and three-window overlay checks passed. Physical display flicker remains unverified.
 
 已知限制：应用内部自行绘制的元素无法单独过滤。开启实验性前景保护后，两层窗口叠放时，已消失的图形仍可能短暂留下偏暗区域。此现象在 v2.0.9 和 v2.0.10 的 4 px、69% 透出测试中均有出现。
 

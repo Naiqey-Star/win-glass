@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.18"; }
+static class Release { internal const string Version="2.0.19"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -424,7 +424,12 @@ class Glass : TrayForm {
             uint id;uint thread=GetWindowThreadProcessId(w,out id);
             TrayForm local=id==selfPid?Control.FromHandle(w) as TrayForm:null;
             Glass glass=local as Glass;
+            // Ordinary mode composites the original windows (with their live
+            // alpha) in Z order and blurs the resulting stack once. Sampling
+            // another WinGlass HWND would introduce a second live render tree.
+            // Protected mode still needs the lower foreground correction mask.
             bool includeLocal=local!=null&&!(local is HostForm)&&
+                (glass==null||cfg.Protect)&&
                 (glass==null||(glass!=this&&!glass.Stopping&&glass.Same()&&
                     glass.InPlace()&&next.Exists(x=>x.hwnd==glass.target)&&
                     !glass.DependsOn(this,new HashSet<Glass>())));
@@ -902,6 +907,16 @@ class Glass : TrayForm {
     internal bool TestCalibrated{get{return calibrated;}}
     internal bool TestContains(IntPtr h){return layers.Exists(x=>x.hwnd==h);}
     internal bool TestInPlace(){return InPlace();}
+    internal bool TestIndependent(IntPtr[] handles,int top){
+        if(layers.Exists(x=>x.glass!=null))return false;
+        int previous=-1;
+        for(int n=top-1;n>=0;n--){
+            int index=layers.FindIndex(x=>x.hwnd==handles[n]);
+            if(index<=previous)return false;
+            previous=index;
+        }
+        return true;
+    }
     internal long TestSceneMs,TestCalibrationMs,TestOpacityMs;
     Color? testColor;
     int testRestoreFailures;
