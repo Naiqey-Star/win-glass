@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.13"; }
+static class Release { internal const string Version="2.0.14"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -223,24 +223,14 @@ class Glass : TrayForm {
         bool wasMoving=PointerMoving;
         PointerMoving=point!=previousPointer&&b.Contains(point);
         previousPointer=point;
-        // Local animation invalidations can leave stale tiles even with a stationary
-        // pointer. Refresh on the existing timer, never on every location callback.
+        // Live DWM visuals update independently. A cursor or sprite crossing a
+        // stationary window must not rebuild the Gaussian kernel every frame.
+        if(!cfg.Protect)return false;
         long now=clock.ElapsedMilliseconds;
-        // A changed lower surface and an overlay can invalidate different tiles
-        // in the same frame. Refresh the bound effect in that commit as well.
-        if(!PointerMoving&&!wasMoving&&(cfg.Protect?sceneChanged||now<nextRefresh:!sceneChanged&&now<nextRefresh))return false;
+        if(!PointerMoving&&!wasMoving&&(sceneChanged||now<nextRefresh))return false;
         nextRefresh=now+24;
         refreshPhase=!refreshPhase;
-        // The optional matte has its own blur/shadow kernels. Keep its original
-        // refresh path so that their radii never interact with a sigma nudge.
-        if(cfg.Protect){
-            Check(Call<WithPtr>(root,10)(root,refreshPhase?alternate:blur),"Refresh protected Gaussian");
-            return true;
-        }
-        // Keep the same effect attached across occlusion changes. Invalidate
-        // the whole input in place, well below the stacked-layer separation.
-        // Stay on the same side of integer kernel-size boundaries.
-        Check(Call<WithFloat>(blur,5)(blur,refreshPhase ? baseSigma-.001f : baseSigma),"Refresh Gaussian");
+        Check(Call<WithPtr>(root,10)(root,refreshPhase?alternate:blur),"Refresh protected Gaussian");
         return true;
     }
     Rectangle last;
@@ -254,6 +244,9 @@ class Glass : TrayForm {
     }
     void Commit(){
         Check(Call<Method>(device,3)(device),"Commit");
+        // Commit queues the replacement asynchronously. Only fence actual
+        // thumbnail retirements, never cursor updates or position-only moves.
+        if(retired.Count!=0)Check(Call<Method>(device,4)(device),"WaitForCommitCompletion");
         ReleaseRetired();
     }
     void Shutdown(){

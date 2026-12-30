@@ -533,6 +533,8 @@ internal static class GlassAutoTests {
                     Assert(sharp>350&&worst<sharp/3,"rapid pointer over stripe/text pattern: sharp step "+sharp+" peak blurred "+worst);
                     plain.Tick();Assert(!plain.PointerMoving,"stationary pointer leaves fast mode");
                     CheckSprite(plain,hi);
+                    KeepAtFront(ground);KeepAtFront(hi);Pump(160);plain.Tick();DwmFlush();
+                    CheckLayeredSprite(plain,hi);
                     int beforeAlpha=Alpha(hi);
                     IntPtr scene=plain.Handle;
                     SetStyle(hi,-20,Style(hi,-20)&~0x80000);
@@ -633,6 +635,49 @@ internal static class GlassAutoTests {
             try{if(File.Exists(ready))File.Delete(ready);}catch{}
         }
     }
+    [DllImport("user32")]static extern bool UpdateLayeredWindow(IntPtr h,IntPtr dst,ref Point p,ref Size size,IntPtr dc,ref Point src,int key,ref int blend,int mode);
+    [DllImport("gdi32")]static extern IntPtr CreateCompatibleDC(IntPtr h);
+    [DllImport("gdi32")]static extern IntPtr SelectObject(IntPtr h,IntPtr obj);
+    [DllImport("gdi32")]static extern bool DeleteObject(IntPtr obj);
+    [DllImport("gdi32")]static extern bool DeleteDC(IntPtr dc);
+    // Unlike a color key, ULW_ALPHA submits the entire per-pixel sprite each frame.
+    static void CheckLayeredSprite(Glass glass,IntPtr hi){
+        Point origin=ClientPoint(hi,165,75),zero=Point.Empty;
+        using(var sprite=new FixturePanel())
+        using(var pixels=new Bitmap(240,240))
+        using(var reference=new Bitmap(100,80))
+        using(var frame=new Bitmap(100,80))
+        using(var g=Graphics.FromImage(frame)){
+            using(var paint=Graphics.FromImage(pixels))paint.FillEllipse(Brushes.Orange,2,2,12,12);
+            using(var capture=Graphics.FromImage(reference))capture.CopyFromScreen(origin,zero,reference.Size);
+            sprite.FormBorderStyle=FormBorderStyle.None;sprite.StartPosition=FormStartPosition.Manual;
+            sprite.Bounds=new Rectangle(origin.X-40,origin.Y-50,240,240);
+            IntPtr h=sprite.Handle;
+            SetStyle(h,-20,Style(h,-20)|0x080800A8);
+            IntPtr dc=CreateCompatibleDC(Z),bmp=pixels.GetHbitmap(Color.FromArgb(0)),old=SelectObject(dc,bmp);
+            int peak=0,contrast=0,valid=0;Size size=pixels.Size;
+            try{
+                sprite.Show();
+                for(int i=0;i<144;i++){
+                    var pos=new Point(origin.X-24-(i*7)%80,origin.Y-50);
+                    int blend=0x01ff0000;
+                    if(!UpdateLayeredWindow(h,Z,ref pos,ref size,dc,ref zero,0,ref blend,2))throw new Exception("ULW_ALPHA");
+                    Application.DoEvents();
+                    if(i<72)glass.TestPointer=pos;
+                    if(!glass.Tick())throw new Exception("lost scene under ULW_ALPHA");
+                    DwmFlush();
+                    if(!IsFixtureAt(origin,hi,glass.Handle,h))continue;
+                    valid++;
+                    g.CopyFromScreen(origin,zero,frame.Size);
+                    for(int y=0;y<80;y+=4)for(int x=1;x<100;x++){
+                        peak=Math.Max(peak,Dist(frame.GetPixel(x,y),reference.GetPixel(x,y)));
+                        contrast=Math.Max(contrast,Dist(frame.GetPixel(x-1,y),frame.GetPixel(x,y)));
+                    }
+                }
+            }finally{SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);}
+            Assert(valid==144&&peak<20&&contrast<70,"ULW_ALPHA valid="+valid+" peak="+peak+" contrast="+contrast);
+        }
+    }
     // A 240px click-through sprite with a small opaque mark. Sample the
     // transparent part over fine stripes both before and after it moves.
     static void CheckSprite(Glass glass,IntPtr hi){
@@ -652,15 +697,18 @@ internal static class GlassAutoTests {
             sprite.TopMost=true;
             IntPtr h=sprite.Handle;
             SetStyle(h,-20,Style(h,-20)|0x08080020);
+            // WinForms Hide can activate another app and cover the fixture.
+            // Use non-activating native visibility changes for both directions.
+            sprite.Show();
             for(int i=0;i<72;i++){
                 if(i%6<3){
-                    if(!sprite.Visible)sprite.Show();
-                    SetWindowPos(h,new IntPtr(-1),origin.X-24-i%60,origin.Y-40,0,0,0x11);
-                }else sprite.Hide();
+                    SetWindowPos(h,new IntPtr(-1),origin.X-24-i%60,origin.Y-40,0,0,0x51);
+                }else SetWindowPos(h,Z,0,0,0,0,0x97);
                 Application.DoEvents();
                 if(IsWindowVisible(h))visible++;else hidden++;
                 if(!glass.Tick())throw new Exception("lost glass under sprite");
                 DwmFlush();
+                if(!IsFixtureAt(origin,hi,glass.Handle,h))throw new Exception("Color-key sprite fixture occluded");
                 g.CopyFromScreen(origin,Point.Empty,image.Size);
                 int oldDeviation=deviation;
                 for(int y=0;y<80;y+=4)for(int x=1;x<100;x++){

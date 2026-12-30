@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.14 — 悬浮窗下的模糊稳定性 / Overlay stability
+
+- 普通模式保持高斯模糊半径稳定，避免光标或悬浮窗移动时反复改变模糊参数。替换下层窗口画面时，等系统处理提交后再释放旧资源。
+- 新增 240×240 像素的透明浮窗测试，检查连续 144 帧中的背景颜色与清晰度。实际应用的偶发闪烁仍需观察。
+- Keep the Gaussian radius stable in normal mode and wait for the compositor to process replacements before releasing old thumbnails. Added a 144-frame per-pixel alpha overlay test.
+
 ## v2.0.13 — 渐退退出与 60ms 保持 / Soft exit animation
 
 - 所有常规撤除玻璃层的路径改为统一退出动画：先保持原透明度 60 毫秒无任何变化，再于 220 毫秒内非线性平滑淡出（总计 280 毫秒）；恢复时可原位取消或反向缓动，避免短暂抖动导致拆层重建。

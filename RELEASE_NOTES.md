@@ -1,9 +1,10 @@
-# WinGlass v2.0.13 — 渐退退出与 60ms 保持 / Soft exit animation
+# WinGlass v2.0.14 — 悬浮窗下的模糊稳定性 / Overlay stability
 
-Windows 11 x64 · [下载 / Download WinGlass v2.0.13](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.13/WinGlass-v2.0.13-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.13/WinGlass-v2.0.13-x64.exe.sha256)
+Windows 11 x64 · [下载 / Download WinGlass v2.0.14](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.14/WinGlass-v2.0.14-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.14/WinGlass-v2.0.14-x64.exe.sha256)
 
-- 所有常规撤除玻璃层的路径改为统一退出动画：先保持原透明度 60 毫秒无任何变化，再于 220 毫秒内非线性平滑淡出（总计 280 毫秒）；期间恢复条件可原位取消或反向缓动，避免短暂抖动导致拆层重建。
-- Unify glass teardown into a reversible exit animation: hold opacity unchanged for 60 ms, then ease out smoothly over 220 ms (280 ms total). Recovering during the hold makes zero alpha change; recovering mid-fade eases back in place without rebuilding the DComp scene.
+- 普通模式保持高斯模糊半径稳定，避免光标或悬浮窗移动时反复改变模糊参数。替换下层窗口画面时，等系统处理提交后再释放旧资源。
+- 新增 240×240 像素的透明浮窗测试，检查连续 144 帧中的背景颜色与清晰度。实际应用的偶发闪烁仍需观察。
+- Keep the Gaussian radius stable in normal mode and wait for the compositor to process replacements before releasing old thumbnails. Added a 144-frame per-pixel alpha overlay test.
 
 已知限制：应用内部自行绘制的元素无法单独过滤。开启实验性前景保护后，两层窗口叠放时，已消失的图形仍可能短暂留下偏暗区域。此现象在 v2.0.9 和 v2.0.10 的 4 px、69% 透出测试中均有出现。
 
