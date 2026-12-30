@@ -1,10 +1,10 @@
-# WinGlass v2.0.17 — 离屏合成试验 / Offscreen backdrop
+# WinGlass v2.0.18 — 撤回离屏合成 / Revert offscreen rendering
 
-Windows 11 x64 · [下载 / Download WinGlass v2.0.17](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.17/WinGlass-v2.0.17-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.17/WinGlass-v2.0.17-x64.exe.sha256)
+Windows 11 x64 · [下载 / Download WinGlass v2.0.18](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.18/WinGlass-v2.0.18-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.18/WinGlass-v2.0.18-x64.exe.sha256)
 
-- 普通模式试用独立的离屏分层窗口绘制模糊背景。前台玻璃层显示该窗口的实时表面并裁切圆角。若无法创建离屏表面则回退到直接合成。
-- 频闪专项确认离屏路径生效，144 帧软件采样未见异常。该测试不能证明实体屏幕上的闪烁已消失。未更改 CatCursor 或 MPO。
-- Normal mode now renders blur into a separate offscreen layered window and displays its redirected surface. Direct composition remains the fallback. Physical display flicker is still unverified.
+- 撤回 v2.0.17 的离屏窗口试验。用户实拍显示悬浮光标和输入法候选栏附近的亮块更加明显。恢复 v2.0.16 的合成方式，保留原有配置。
+- 此版本用于撤回回归，原有频闪仍可能出现。未更改 CatCursor 或 MPO。
+- Reverts the v2.0.17 offscreen window after reports of worse flashing around overlays and IME candidates. Restores v2.0.16 rendering. The original flicker may still occur.
 
 已知限制：应用内部自行绘制的元素无法单独过滤。开启实验性前景保护后，两层窗口叠放时，已消失的图形仍可能短暂留下偏暗区域。此现象在 v2.0.9 和 v2.0.10 的 4 px、69% 透出测试中均有出现。
 

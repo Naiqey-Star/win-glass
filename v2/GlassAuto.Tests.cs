@@ -670,7 +670,6 @@ internal static class GlassAutoTests {
             using(var paint=Graphics.FromImage(pixels))paint.FillEllipse(Brushes.Orange,2,2,12,12);
             using(var capture=Graphics.FromImage(reference))capture.CopyFromScreen(origin,zero,reference.Size);
             if(hostDriven){
-                Assert(glass.TestBuffered,"offscreen composition active under transparent sprite");
                 // A stable but missing glass layer must not pass the flicker test.
                 int opacity=Alpha(hi),expected=opacity+(255-opacity)/2;
                 Color sample=reference.GetPixel(50,40);

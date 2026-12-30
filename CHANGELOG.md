@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.18 — 撤回离屏合成 / Revert offscreen rendering
+
+- 撤回 v2.0.17 的离屏窗口试验。用户实拍显示悬浮光标和输入法候选栏附近的亮块更加明显。恢复 v2.0.16 的合成方式，保留原有配置。
+- 此版本用于撤回回归，原有频闪仍可能出现。未更改 CatCursor 或 MPO。
+- Reverts the v2.0.17 offscreen window after reports of worse flashing around overlays and IME candidates. Restores v2.0.16 rendering. The original flicker may still occur.
+
 ## v2.0.17 — 离屏合成试验 / Offscreen backdrop
 
 - 普通模式试用独立的离屏分层窗口绘制模糊背景。前台玻璃层显示该窗口的实时表面并裁切圆角。若无法创建离屏表面则回退到直接合成。
