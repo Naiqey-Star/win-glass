@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.16"; }
+static class Release { internal const string Version="2.0.17"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -251,6 +251,7 @@ class Glass : TrayForm {
     }
     void Shutdown(){
         Unwatch();
+        FreeBuffer();
         ReleaseRetired();
         foreach(var layer in layers)layer.Free();
         layers.Clear();hasWE=false;
@@ -277,18 +278,40 @@ class Glass : TrayForm {
         if(cfg.Protect)BuildForeground();
         else AttachBackdrop();
     }
-    // IDCompositionVisual2::SetOpacityMode(LAYER) groups the entire clipped
-    // backdrop before blending. A non-unit group opacity keeps this stage
-    // distinct while changing any 8-bit channel by at most 0.255 before rounding.
+    // Rasterize the live composition into a separate layered HWND. The visible
+    // viewport samples its redirected surface and owns only the final clip.
+    sealed class BufferWindow:TrayForm {
+        internal BufferWindow(){FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;}
+        protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08080020;return p;}}
+        protected override bool ShowWithoutActivation{get{return true;}}
+    }
+    BufferWindow buffer;
+    IntPtr bufferTarget,bufferSurface;
+    delegate int FromWindow(IntPtr self,IntPtr hwnd,out IntPtr surface);
+    void FreeBuffer(){
+        Drop(ref bufferSurface);Drop(ref bufferTarget);
+        if(buffer!=null){buffer.Dispose();buffer=null;}
+    }
+    void SizeBuffer(Size size){
+        var desktop=SystemInformation.VirtualScreen;
+        if(!SetWindowPos(buffer.Handle,new IntPtr(1),desktop.Left-size.Width-64,desktop.Top-size.Height-64,
+            size.Width,size.Height,0x250))throw new InvalidOperationException("Offscreen buffer");
+    }
     void AttachBackdrop(){
-        Check(Call<Add>(viewport,16)(viewport,root,1,Z),"Backdrop only");
-        IntPtr group=Z;
+        buffer=new BufferWindow();
         try{
-            Check(Call<Create>(device,21)(device,out group),"Backdrop effect group");
-            Check(Call<WithFloat>(group,4)(group,.999f),"Backdrop group opacity");
-            Check(Call<WithInt>(viewport,20)(viewport,0),"Layer opacity mode");
-            Check(Call<WithPtr>(viewport,10)(viewport,group),"Group backdrop");
-        }finally{Drop(ref group);}
+            IntPtr h=buffer.Handle;
+            if(!SetLayeredWindowAttributes(h,0,255,2))throw new InvalidOperationException("Layered buffer");
+            SizeBuffer(Size);
+            Check(Call<NewTarget>(device,24)(device,h,1,out bufferTarget),"Buffer target");
+            Check(Call<FromWindow>(device,26)(device,h,out bufferSurface),"Window surface");
+            Check(Call<WithPtr>(bufferTarget,3)(bufferTarget,root),"Offscreen root");
+            Check(Call<WithPtr>(viewport,15)(viewport,bufferSurface),"Buffered backdrop");
+        }catch{
+            if(bufferTarget!=Z)Call<WithPtr>(bufferTarget,3)(bufferTarget,Z);
+            FreeBuffer();
+            Check(Call<Add>(viewport,16)(viewport,root,1,Z),"Direct backdrop fallback");
+        }
     }
 
     [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")] static extern int Attr(IntPtr h,int attr,out int value,int size);
@@ -424,7 +447,7 @@ class Glass : TrayForm {
             uint id;uint thread=GetWindowThreadProcessId(w,out id);
             TrayForm local=id==selfPid?Control.FromHandle(w) as TrayForm:null;
             Glass glass=local as Glass;
-            bool includeLocal=local!=null&&!(local is HostForm)&&
+            bool includeLocal=local!=null&&!(local is HostForm)&&!(local is BufferWindow)&&
                 (glass==null||(glass!=this&&!glass.Stopping&&glass.Same()&&
                     glass.InPlace()&&next.Exists(x=>x.hwnd==glass.target)&&
                     !glass.DependsOn(this,new HashSet<Glass>())));
@@ -530,6 +553,7 @@ class Glass : TrayForm {
             // its DWM surfaces on first attach (the known working Flow path).
             if(!shown&&move&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
             if(device==Z)BeginScene();
+            else if(buffer!=null&&last.Size!=b.Size)SizeBuffer(b.Size);
             int radius=cfg.Radius;
             bool dirty=move||radius!=lastRadius;
             if(move){Place(root,-b.X,-b.Y);if(container!=Z)UpdateImage(b);}
@@ -594,8 +618,11 @@ class Glass : TrayForm {
         Check(Call<WithInt>(node,8)(node,1),"Clamp");
     }
     void BuildForeground(){
-        Check(Call<WithPtr>(viewport,10)(viewport,Z),"Clear backdrop group");
-        Check(Call<WithInt>(viewport,20)(viewport,-1),"Inherit protected opacity mode");
+        if(buffer!=null){
+            Check(Call<WithPtr>(viewport,15)(viewport,Z),"Detach buffer");
+            Check(Call<WithPtr>(bufferTarget,3)(bufferTarget,Z),"Release buffered root");
+            FreeBuffer();
+        }
         Check(Call<Create>(device,6)(device,out stack),"Stack");
         Check(Call<Method>(viewport,18)(viewport),"Detach backdrop");
         Check(Call<Add>(viewport,16)(viewport,stack,1,Z),"Protected viewport");
@@ -902,6 +929,7 @@ class Glass : TrayForm {
     internal bool TestCalibrated{get{return calibrated;}}
     internal bool TestContains(IntPtr h){return layers.Exists(x=>x.hwnd==h);}
     internal bool TestInPlace(){return InPlace();}
+    internal bool TestBuffered{get{return bufferSurface!=Z;}}
     internal long TestSceneMs,TestCalibrationMs,TestOpacityMs;
     Color? testColor;
     int testRestoreFailures;

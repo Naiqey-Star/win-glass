@@ -1,10 +1,10 @@
-# WinGlass v2.0.16 — 玻璃层合成 / Grouped backdrop
+# WinGlass v2.0.17 — 离屏合成试验 / Offscreen backdrop
 
-Windows 11 x64 · [下载 / Download WinGlass v2.0.16](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.16/WinGlass-v2.0.16-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.16/WinGlass-v2.0.16-x64.exe.sha256)
+Windows 11 x64 · [下载 / Download WinGlass v2.0.17](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.17/WinGlass-v2.0.17-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.17/WinGlass-v2.0.17-x64.exe.sha256)
 
-- 普通模式将裁剪后的模糊背景按整体合成，尝试减少猫咪光标等透明浮窗附近的局部闪烁。合成组使用 99.9% 不透明度，原有透出比例设置保持不变。未修改系统 MPO。
-- 仅运行频闪专项，144 帧移动浮窗采样未检测到异常。实拍中出现的显示端闪烁仍需肉眼确认。
-- Normal mode groups the clipped backdrop at 99.9% opacity to mitigate flicker under layered sprites. The 144-frame capture test passed. Physical display behavior remains unverified. No MPO changes.
+- 普通模式试用独立的离屏分层窗口绘制模糊背景。前台玻璃层显示该窗口的实时表面并裁切圆角。若无法创建离屏表面则回退到直接合成。
+- 频闪专项确认离屏路径生效，144 帧软件采样未见异常。该测试不能证明实体屏幕上的闪烁已消失。未更改 CatCursor 或 MPO。
+- Normal mode now renders blur into a separate offscreen layered window and displays its redirected surface. Direct composition remains the fallback. Physical display flicker is still unverified.
 
 已知限制：应用内部自行绘制的元素无法单独过滤。开启实验性前景保护后，两层窗口叠放时，已消失的图形仍可能短暂留下偏暗区域。此现象在 v2.0.9 和 v2.0.10 的 4 px、69% 透出测试中均有出现。
 
