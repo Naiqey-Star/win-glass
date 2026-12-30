@@ -127,6 +127,7 @@ internal static class GlassAutoTests {
                 Controls.Add(new Button{Text="UI",Location=new Point(18,55),Size=new Size(80,29)});
             }
         }
+        protected override bool ShowWithoutActivation{get{return true;}}
         protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x8000000;return p;}}
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);
@@ -152,7 +153,7 @@ internal static class GlassAutoTests {
             if(m.Msg==0x800E&&marked){Controls[0].Text="输入测试 "+m.WParam.ToInt32();Update();return;}
             if(m.Msg==0x800D){lowerMark=m.WParam!=Z;Invalidate();Update();return;}
             if(m.Msg==0x800F){Hide();return;}
-            if(m.Msg==0x800C){Show();KeepAtFront(Handle);Activate();Update();return;}
+            if(m.Msg==0x800C){Show();KeepAtFront(Handle);Update();return;}
             if(m.Msg==0x800B){BackColor=m.WParam.ToInt32()==1?Color.FromArgb(225,25,35):Color.FromArgb(25,205,40);Invalidate();Update();return;}
             base.WndProc(ref m);
         }
@@ -256,9 +257,13 @@ internal static class GlassAutoTests {
     }
     static void LatencyFixture(string ready){
         var work=Screen.PrimaryScreen.WorkingArea;
+        var pointer=Cursor.Position;
+        if(pointer.X<work.Left+work.Width/2)work.X=work.Right-480;
+        if(pointer.Y<work.Top+work.Height/2)work.Y=work.Bottom-380;
         var ground=Fixture("WinGlass timing backdrop",new Rectangle(work.X+20,work.Y+20,440,340),Color.FromArgb(25,55,225));
         var target=Fixture("WinGlass timing target",new Rectangle(work.X+80,work.Y+60,310,250),Color.White,true);
         ground.Show();KeepAtFront(ground.Handle);IntPtr targetHandle=target.Handle; // created but NOT shown
+        PostMessage(ground.Handle,0x8010,(IntPtr)1,Z);
         PublishHandles(ready,ground.Handle.ToInt64()+"|"+targetHandle.ToInt64());
         var ctx=new ApplicationContext();
         var timeout=new System.Windows.Forms.Timer{Interval=15000};
@@ -664,6 +669,13 @@ internal static class GlassAutoTests {
         using(var g=Graphics.FromImage(frame)){
             using(var paint=Graphics.FromImage(pixels))paint.FillEllipse(Brushes.Orange,2,2,12,12);
             using(var capture=Graphics.FromImage(reference))capture.CopyFromScreen(origin,zero,reference.Size);
+            if(hostDriven){
+                // A stable but missing glass layer must not pass the flicker test.
+                int opacity=Alpha(hi),expected=opacity+(255-opacity)/2;
+                Color sample=reference.GetPixel(50,40);
+                Assert(opacity>0&&opacity<255&&Math.Abs(sample.R-expected)<8&&Math.Abs(sample.G-expected)<8&&
+                    Math.Abs(sample.B-expected)<8,"blurred stripe baseline "+sample+" expected "+expected);
+            }
             sprite.FormBorderStyle=FormBorderStyle.None;sprite.StartPosition=FormStartPosition.Manual;
             sprite.Bounds=new Rectangle(origin.X-40,origin.Y-50,240,240);
             IntPtr h=sprite.Handle;

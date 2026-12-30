@@ -4,6 +4,12 @@
 
 ---
 
+## v2.0.16 — 玻璃层合成 / Grouped backdrop
+
+- 普通模式将裁剪后的模糊背景按整体合成，尝试减少猫咪光标等透明浮窗附近的局部闪烁。合成组使用 99.9% 不透明度，原有透出比例设置保持不变。未修改系统 MPO。
+- 仅运行频闪专项，144 帧移动浮窗采样未检测到异常。实拍中出现的显示端闪烁仍需肉眼确认。
+- Normal mode groups the clipped backdrop at 99.9% opacity to mitigate flicker under layered sprites. The 144-frame capture test passed. Physical display behavior remains unverified. No MPO changes.
+
 ## v2.0.15 — 桌面合成器同步 / Compositor clock
 
 - 玻璃效果跟随 Windows 桌面合成器时钟更新。同一帧内的移动和缩放合并处理，静止时降低检查频率。时钟中断时自动切回计时器。

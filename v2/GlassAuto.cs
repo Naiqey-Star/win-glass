@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.15"; }
+static class Release { internal const string Version="2.0.16"; }
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -275,7 +275,20 @@ class Glass : TrayForm {
         Check(Call<WithPtr>(viewport,13)(viewport,clip),"Window corners");
         Check(Call<WithPtr>(output,3)(output,viewport),"Root");
         if(cfg.Protect)BuildForeground();
-        else Check(Call<Add>(viewport,16)(viewport,root,1,Z),"Backdrop only");
+        else AttachBackdrop();
+    }
+    // IDCompositionVisual2::SetOpacityMode(LAYER) groups the entire clipped
+    // backdrop before blending. A non-unit group opacity keeps this stage
+    // distinct while changing any 8-bit channel by at most 0.255 before rounding.
+    void AttachBackdrop(){
+        Check(Call<Add>(viewport,16)(viewport,root,1,Z),"Backdrop only");
+        IntPtr group=Z;
+        try{
+            Check(Call<Create>(device,21)(device,out group),"Backdrop effect group");
+            Check(Call<WithFloat>(group,4)(group,.999f),"Backdrop group opacity");
+            Check(Call<WithInt>(viewport,20)(viewport,0),"Layer opacity mode");
+            Check(Call<WithPtr>(viewport,10)(viewport,group),"Group backdrop");
+        }finally{Drop(ref group);}
     }
 
     [DllImport("dwmapi.dll",EntryPoint="DwmGetWindowAttribute")] static extern int Attr(IntPtr h,int attr,out int value,int size);
@@ -581,6 +594,8 @@ class Glass : TrayForm {
         Check(Call<WithInt>(node,8)(node,1),"Clamp");
     }
     void BuildForeground(){
+        Check(Call<WithPtr>(viewport,10)(viewport,Z),"Clear backdrop group");
+        Check(Call<WithInt>(viewport,20)(viewport,-1),"Inherit protected opacity mode");
         Check(Call<Create>(device,6)(device,out stack),"Stack");
         Check(Call<Method>(viewport,18)(viewport),"Detach backdrop");
         Check(Call<Add>(viewport,16)(viewport,stack,1,Z),"Protected viewport");
@@ -1014,7 +1029,7 @@ class Glass : TrayForm {
                 // Reparent the backdrop before releasing every foreground resource.
                 Check(Call<Method>(viewport,18)(viewport),"Detach protected viewport");
                 Check(Call<Method>(stack,18)(stack),"Detach protection");
-                Check(Call<Add>(viewport,16)(viewport,root,1,Z),"Backdrop only");
+                AttachBackdrop();
                 Commit();
                 FreeForeground();
             }

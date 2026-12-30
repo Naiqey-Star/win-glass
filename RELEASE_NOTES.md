@@ -1,10 +1,10 @@
-# WinGlass v2.0.15 — 桌面合成器同步 / Compositor clock
+# WinGlass v2.0.16 — 玻璃层合成 / Grouped backdrop
 
-Windows 11 x64 · [下载 / Download WinGlass v2.0.15](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.15/WinGlass-v2.0.15-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.15/WinGlass-v2.0.15-x64.exe.sha256)
+Windows 11 x64 · [下载 / Download WinGlass v2.0.16](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.16/WinGlass-v2.0.16-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.16/WinGlass-v2.0.16-x64.exe.sha256)
 
-- 玻璃效果跟随 Windows 桌面合成器时钟更新。同一帧内的移动和缩放合并处理，静止时降低检查频率。时钟中断时自动切回计时器。
-- 针对透明悬浮窗附近的偶发闪烁进行试验。未更改 MPO 或显示设置，实际显示器上的效果仍需观察。
-- Schedule glass updates on the Windows compositor clock, coalesce geometry changes and fall back to a timer if signals stop. This experiment leaves MPO and display settings unchanged.
+- 普通模式将裁剪后的模糊背景按整体合成，尝试减少猫咪光标等透明浮窗附近的局部闪烁。合成组使用 99.9% 不透明度，原有透出比例设置保持不变。未修改系统 MPO。
+- 仅运行频闪专项，144 帧移动浮窗采样未检测到异常。实拍中出现的显示端闪烁仍需肉眼确认。
+- Normal mode groups the clipped backdrop at 99.9% opacity to mitigate flicker under layered sprites. The 144-frame capture test passed. Physical display behavior remains unverified. No MPO changes.
 
 已知限制：应用内部自行绘制的元素无法单独过滤。开启实验性前景保护后，两层窗口叠放时，已消失的图形仍可能短暂留下偏暗区域。此现象在 v2.0.9 和 v2.0.10 的 4 px、69% 透出测试中均有出现。
 
