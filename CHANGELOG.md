@@ -4,6 +4,17 @@
 
 ---
 
+## v2.0.22 — 模糊开关与百分比强度滑块 / Blur toggle & percentage slider
+
+- 面板重构为 **「启用背景模糊」开关 + 「模糊强度」百分比滑块（30%–100%）**，不再使用容易误解的 `px` 数值：
+  - 关闭开关：隐藏模糊层，保持清晰透出；滑块自动禁用。
+  - **30%（系统默认）**：直接使用 Windows 11 DWM 原生 `HostBackdropBrush`，不叠加任何额外高斯模糊。
+  - **31%–100%**：在系统原生预模糊基础上按平滑对数曲线额外叠加 D2D1 高斯模糊，最高至 `250.0f`（DWM `CompositionEffectFactory` 实测上限）。
+  - 开关与滑块变动即时生效，支持从 `100%` 实时切回 `30%` 而不冻结背景。
+- 设置存储升级为 `HKCU\Software\WinGlass\Auto\AppearanceV2`（8 字节），首次启动自动迁移旧版 `AppearanceV1`（旧 `0 px` → 关闭模糊；`1–10 px` → `30%`；`11–48 px` → `30%–50%`）。
+- 验证结果：Windows 11 x64 专项测试全部通过——`--pure` **39/39**（含单调性与边界测试）、`--panel` **33/33**（含开关联动、`AppearanceV2` 持久化及 `AppearanceV1` 迁移）、`--stack-flicker` **12/12**（实测黑白边界亮度：`off=11`、`30%=32`、`100%=105`、回切 `30%=32`，`ULW_ALPHA` 72/72 无异常）、`--flicker` **8/8**（144/144 无异常）。ARM64 二进制已交叉编译并通过 PE 头校验（`Machine=0xAA64`、`Magic=0x020B`），尚未在实体 ARM64 设备上运行。
+- Replaced the misleading pixel radius slider with an **Enable background blur** toggle and a **30%–100%** blur strength slider: `30%` uses pure Windows 11 DWM `HostBackdropBrush` with zero extra blur, while `31%–100%` smoothly adds extra Gaussian blur up to `250.0f` (the measured `CompositionEffectFactory` cap). Settings now save to `AppearanceV2` with automatic migration from legacy `AppearanceV1`. Focused x64 tests passed (`--pure` 39/39, `--panel` 33/33, `--stack-flicker` 12/12 with live edge ramp `off=11, 30%=32, 100%=105, back30%=32`, `--flicker` 8/8). The ARM64 build was cross-compiled and PE-verified on x64 hardware and awaits physical ARM64 device testing.
+
 ## v2.0.21 — Windows 11 全架构适配（x64 + ARM64） / Windows 11 x64 & ARM64 support
 
 - 新增 Windows 11 **ARM64** 原生便携版构建（面向 Snapdragon X / Surface ARM / Apple Silicon Windows 11 ARM 虚拟机等设备，直接运行于 Windows 11 22H2+ 内置的 `.NET Framework 4.8.1` ARM64 CLR），与 **x64**（`.NET Framework 4.8`）共同覆盖 Windows 11 官方支持的全部 CPU 架构（Windows 11 已不再支持 32 位 x86）。

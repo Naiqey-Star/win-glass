@@ -19,7 +19,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.21"; }
+static class Release { internal const string Version="2.0.22"; }
 
 // Native Windows 11 Windows.UI.Composition HostBackdropBrush engine.
 // Used for ordinary backdrop mode (!cfg.Protect) to avoid undocumented #147
@@ -249,19 +249,21 @@ static class HostBackdrop {
             if(clsComp!=IntPtr.Zero)WindowsDeleteString(clsComp);
         }
     }
-    static IntPtr GetFactory(int radius){
+    static IntPtr GetFactory(int blurPercent){
         IntPtr cached;
-        if(factories.TryGetValue(radius,out cached))return cached;
+        if(factories.TryGetValue(blurPercent,out cached))return cached;
+        float sigma=Settings.HostBackdropExtraSigma(blurPercent);
+        if(sigma<=0f)throw new ArgumentOutOfRangeException("blurPercent");
         IntPtr blurUnk=IntPtr.Zero,blurIface=IntPtr.Zero,factory=IntPtr.Zero;
         try{
-            var def=new BlurEffectDef(pvStatics,srcAsGfx,radius);
+            var def=new BlurEffectDef(pvStatics,srcAsGfx,sigma);
             blurUnk=Marshal.GetIUnknownForObject(def);
             blurIface=QI(blurUnk,IidGraphicsEffect);
             Check(Vt<InPtrOutPtr>(icomp,11)(icomp,blurIface,out factory),"CreateEffectFactory");
             int status;
             Check(Vt<GetInt>(factory,8)(factory,out status),"Effect LoadStatus");
             if(status!=LoadStatusSucceeded)throw new Exception("Effect LoadStatus "+status);
-            factories[radius]=factory;
+            factories[blurPercent]=factory;
             IntPtr result=factory;factory=IntPtr.Zero;
             return result;
         }finally{
@@ -322,9 +324,9 @@ static class HostBackdrop {
         try{hbbBrush=QI(hbb,IidCompositionBrush);}
         catch{CloseAndRelease(ref hbb);throw;}
     }
-    internal static void CreateBlurBrush(int radius,IntPtr hbbBrush,out IntPtr effectBrush,out IntPtr effectAsBrush){
+    internal static void CreateBlurBrush(int blurPercent,IntPtr hbbBrush,out IntPtr effectBrush,out IntPtr effectAsBrush){
         effectBrush=IntPtr.Zero;effectAsBrush=IntPtr.Zero;
-        IntPtr factory=GetFactory(radius);
+        IntPtr factory=GetFactory(blurPercent);
         Check(Vt<OutPtr>(factory,6)(factory,out effectBrush),"CreateBrush");
         try{
             Check(Vt<SetSrcParam>(effectBrush,7)(effectBrush,hBackdrop,hbbBrush),"SetSourceParameter");
@@ -361,18 +363,52 @@ static class HostBackdrop {
 }
 
 sealed class Settings {
-    public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
+    internal const int MinBlurPercent=30,MaxBlurPercent=100;
+    internal const float SystemBlurSigma=30f,MaxExtraBlurSigma=250f;
+    public bool Blur=true;
+    public int BlurPercent=30, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
     public bool Protect;
-    const string ValueName="AppearanceV1";
+    const string ValueName="AppearanceV2",LegacyValueName="AppearanceV1";
+
+    internal static float HostBackdropExtraSigma(int percent){
+        if(percent<=MinBlurPercent)return 0f;
+        if(percent>=MaxBlurPercent)return MaxExtraBlurSigma;
+        double maxTotal=Math.Sqrt(SystemBlurSigma*SystemBlurSigma+MaxExtraBlurSigma*MaxExtraBlurSigma);
+        double t=(percent-MinBlurPercent)/(double)(MaxBlurPercent-MinBlurPercent);
+        double target=SystemBlurSigma*Math.Pow(maxTotal/SystemBlurSigma,t);
+        double extra=Math.Sqrt(Math.Max(0.0,target*target-SystemBlurSigma*SystemBlurSigma));
+        return (float)Math.Min(MaxExtraBlurSigma,extra);
+    }
+    internal static float DCompSigma(bool blur,int percent){
+        if(!blur)return 0f;
+        if(percent<=MinBlurPercent)return SystemBlurSigma;
+        if(percent>=MaxBlurPercent)return MaxExtraBlurSigma;
+        double t=(percent-MinBlurPercent)/(double)(MaxBlurPercent-MinBlurPercent);
+        return (float)Math.Min(MaxExtraBlurSigma,SystemBlurSigma*Math.Pow(MaxExtraBlurSigma/SystemBlurSigma,t));
+    }
 
     internal static Settings Load(string path){
         try{
             using(var key=Registry.CurrentUser.OpenSubKey(path)){
-                var b=key==null?null:key.GetValue(ValueName) as byte[];
-                if(b!=null&&b.Length==7&&b[0]<=48&&b[1]<=100&&b[2]<=32&&
-                   b[3]<=100&&b[4]<=65&&b[5]<=3&&b[6]<=1)
-                    return new Settings{Radius=b[0],Alpha=b[1],Tolerance=b[2],
-                        Feather=b[3],Shade=b[4],Mode=b[5],Protect=b[6]==1};
+                if(key==null)return new Settings();
+                object v2Raw=key.GetValue(ValueName);
+                if(v2Raw!=null){
+                    var b=v2Raw as byte[];
+                    if(b!=null&&b.Length==8&&b[0]<=1&&b[1]>=MinBlurPercent&&b[1]<=MaxBlurPercent&&
+                       b[2]<=100&&b[3]<=32&&b[4]<=100&&b[5]<=65&&b[6]<=3&&b[7]<=1)
+                        return new Settings{Blur=b[0]==1,BlurPercent=b[1],Alpha=b[2],Tolerance=b[3],
+                            Feather=b[4],Shade=b[5],Mode=b[6],Protect=b[7]==1};
+                    return new Settings();
+                }
+                var legacy=key.GetValue(LegacyValueName) as byte[];
+                if(legacy!=null&&legacy.Length==7&&legacy[0]<=48&&legacy[1]<=100&&legacy[2]<=32&&
+                   legacy[3]<=100&&legacy[4]<=65&&legacy[5]<=3&&legacy[6]<=1){
+                    int oldRadius=legacy[0];
+                    int migrated=oldRadius<=10?MinBlurPercent:
+                        Math.Max(MinBlurPercent,Math.Min(MaxBlurPercent,MinBlurPercent+(oldRadius-10)*20/38));
+                    return new Settings{Blur=oldRadius>0,BlurPercent=migrated,Alpha=legacy[1],
+                        Tolerance=legacy[2],Feather=legacy[3],Shade=legacy[4],Mode=legacy[5],Protect=legacy[6]==1};
+                }
             }
         }catch(Exception ex){Debug.WriteLine(ex);}
         return new Settings();
@@ -380,8 +416,8 @@ sealed class Settings {
 
     internal bool Save(string path){
         try{
-            // Keep all seven bounded values together in one per-user update.
-            byte[] data={(byte)Radius,(byte)Alpha,(byte)Tolerance,(byte)Feather,
+            // Keep all eight bounded values together in one per-user update.
+            byte[] data={(byte)(Blur?1:0),(byte)BlurPercent,(byte)Alpha,(byte)Tolerance,(byte)Feather,
                          (byte)Shade,(byte)Mode,(byte)(Protect?1:0)};
             using(var key=Registry.CurrentUser.CreateSubKey(path))
                 key.SetValue(ValueName,data,RegistryValueKind.Binary);
@@ -498,7 +534,7 @@ class Glass : TrayForm {
     IntPtr hbTarget,hbTargetBase,hbSprite,hbVisual,hbRounded,hbGeomClip,hbBackdrop,hbBackdropBrush,hbEffectBrush,hbEffectAsBrush;
     HostBackdrop.IVisualCom hbVisualCom;
     HostBackdrop.IRoundedRectCom hbRoundedCom;
-    int hbBrushRadius=-1;
+    int hbBrushPercent=-1;
     [DllImport("user32")] static extern bool IsZoomed(IntPtr h);
     [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32")] static extern bool GetCursorPos(out Point point);
@@ -583,7 +619,8 @@ class Glass : TrayForm {
         return true;
     }
     Rectangle last;
-    int lastRadius=-1;
+    bool lastBlur;
+    int lastBlurPercent=-1;
     // Detach visuals in the same transaction that installs their replacements.
     // Unregistering a live thumbnail first can expose the desktop for a frame.
     readonly List<Surface> retired=new List<Surface>();
@@ -615,7 +652,7 @@ class Glass : TrayForm {
         HostBackdrop.CloseAndRelease(ref hbEffectBrush);
         HostBackdrop.CloseAndRelease(ref hbBackdrop);
         if(useHostBackdrop&&IsHandleCreated)HostBackdrop.TryClearWindowFlag(Handle);
-        useHostBackdrop=false;hbVisible=false;hbBrushRadius=-1;corner=-1;lastRadius=-1;
+        useHostBackdrop=false;hbVisible=false;hbBrushPercent=-1;corner=-1;lastBlur=false;lastBlurPercent=-1;
     }
     void ShutdownDComp(){
         ReleaseRetired();
@@ -628,7 +665,7 @@ class Glass : TrayForm {
         }
         refreshPhase=false;PointerMoving=false;corner=-1;nextShape=0;nextRefresh=0;
         Drop(ref d3);Drop(ref device);
-        lastRadius=-1;calibrated=false;depth=0;
+        lastBlur=false;lastBlurPercent=-1;calibrated=false;depth=0;
     }
     void Shutdown(){
         Unwatch();
@@ -636,16 +673,38 @@ class Glass : TrayForm {
         ShutdownDComp();
         last=Rectangle.Empty;
     }
-    void UpdateHostBackdropBrush(int radius,bool visible){
+    void UpdateHostBackdropBrush(int blurPercent,bool visible){
         if(!visible){
             if(hbVisible){HostBackdrop.SetVisualVisible(hbVisualCom,false);hbVisible=false;}
             return;
         }
-        if(hbBrushRadius!=radius||hbEffectBrush==Z){
+        int pct=Math.Max(Settings.MinBlurPercent,Math.Min(Settings.MaxBlurPercent,blurPercent));
+        if(pct<=Settings.MinBlurPercent){
+            if(hbBrushPercent!=Settings.MinBlurPercent||hbBackdrop==Z||hbEffectBrush!=Z){
+                IntPtr nextBackdrop=Z,nextBackdropBrush=Z;
+                try{
+                    HostBackdrop.CreateBackdrop(out nextBackdrop,out nextBackdropBrush);
+                    HostBackdrop.SetSpriteBrush(hbSprite,nextBackdropBrush);
+                }catch{
+                    Drop(ref nextBackdropBrush);
+                    HostBackdrop.CloseAndRelease(ref nextBackdrop);
+                    throw;
+                }
+                Drop(ref hbEffectAsBrush);
+                HostBackdrop.CloseAndRelease(ref hbEffectBrush);
+                Drop(ref hbBackdropBrush);
+                HostBackdrop.CloseAndRelease(ref hbBackdrop);
+                hbBackdrop=nextBackdrop;
+                hbBackdropBrush=nextBackdropBrush;
+                hbEffectBrush=Z;
+                hbEffectAsBrush=Z;
+                hbBrushPercent=Settings.MinBlurPercent;
+            }
+        }else if(hbBrushPercent!=pct||hbEffectBrush==Z){
             IntPtr nextBackdrop=Z,nextBackdropBrush=Z,nextEffect=Z,nextAsBrush=Z;
             try{
                 HostBackdrop.CreateBackdrop(out nextBackdrop,out nextBackdropBrush);
-                HostBackdrop.CreateBlurBrush(radius,nextBackdropBrush,out nextEffect,out nextAsBrush);
+                HostBackdrop.CreateBlurBrush(pct,nextBackdropBrush,out nextEffect,out nextAsBrush);
                 HostBackdrop.SetSpriteBrush(hbSprite,nextAsBrush);
             }catch{
                 Drop(ref nextAsBrush);
@@ -662,7 +721,7 @@ class Glass : TrayForm {
             hbBackdropBrush=nextBackdropBrush;
             hbEffectBrush=nextEffect;
             hbEffectAsBrush=nextAsBrush;
-            hbBrushRadius=radius;
+            hbBrushPercent=pct;
         }
         if(!hbVisible){HostBackdrop.SetVisualVisible(hbVisualCom,true);hbVisible=true;}
     }
@@ -673,14 +732,16 @@ class Glass : TrayForm {
         HostBackdrop.CreateRoundedClip(out hbRounded,out hbRoundedCom,out hbGeomClip,hbVisual);
         HostBackdrop.SetVisualSize(hbVisualCom,b.Width,b.Height);
         HostBackdrop.SetRoundedRect(hbRoundedCom,b.Width,b.Height,0);
-        int radius=cfg.Radius;
-        bool wantVisible=radius>0&&cfg.Alpha>0;
+        bool blurOn=cfg.Blur;
+        int blurPct=cfg.BlurPercent;
+        bool wantVisible=blurOn&&cfg.Alpha>0;
         hbVisible=true;
-        UpdateHostBackdropBrush(radius,wantVisible);
+        UpdateHostBackdropBrush(blurPct,wantVisible);
         HostBackdrop.SetRoot(hbTargetBase,hbVisual);
         useHostBackdrop=true;
         corner=-1;
-        lastRadius=radius;
+        lastBlur=blurOn;
+        lastBlurPercent=blurPct;
     }
     void BeginScene(Rectangle b){
         if(!cfg.Protect&&HostBackdrop.CanUse()){
@@ -969,14 +1030,15 @@ class Glass : TrayForm {
             if(!shown&&move&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
             if(!useHostBackdrop&&device==Z)BeginScene(b);
             if(useHostBackdrop){
-                int radius=cfg.Radius;
+                bool blurOn=cfg.Blur;
+                int blurPct=cfg.BlurPercent;
                 long now=clock.ElapsedMilliseconds;
                 bool geometry=last!=Rectangle.Empty&&last!=b;
                 bool hbDirty=!shown||last.Size!=b.Size;
                 if(last.Size!=b.Size)HostBackdrop.SetVisualSize(hbVisualCom,b.Width,b.Height);
-                bool wantVisible=radius>0&&cfg.Alpha>0;
-                if(radius!=lastRadius||wantVisible!=hbVisible){
-                    UpdateHostBackdropBrush(radius,wantVisible);
+                bool wantVisible=blurOn&&cfg.Alpha>0;
+                if(blurOn!=lastBlur||blurPct!=lastBlurPercent||wantVisible!=hbVisible){
+                    UpdateHostBackdropBrush(blurPct,wantVisible);
                     hbDirty=true;
                 }
                 if(geometry){
@@ -990,11 +1052,12 @@ class Glass : TrayForm {
                 PointerMoving=false;
                 if(move&&shown&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
                 if(hbDirty)HostBackdrop.RequestCommit();
-                last=b;lastRadius=radius;
+                last=b;lastBlur=blurOn;lastBlurPercent=blurPct;
                 return true;
             }
-            int dRadius=cfg.Radius;
-            bool dirty=move||dRadius!=lastRadius;
+            bool dBlur=cfg.Blur;
+            int dBlurPct=cfg.BlurPercent;
+            bool dirty=move||dBlur!=lastBlur||dBlurPct!=lastBlurPercent;
             if(move){Place(root,-b.X,-b.Y);if(container!=Z)UpdateImage(b);}
             int priorDepth=depth;
             long dNow=clock.ElapsedMilliseconds;
@@ -1010,9 +1073,10 @@ class Glass : TrayForm {
                 if(changed&&last!=Rectangle.Empty&&checkLower)dGeometry=true;
                 nextScan=clock.ElapsedMilliseconds+125;
             }
-            if(dRadius!=lastRadius||depth!=priorDepth){
+            if(dBlur!=lastBlur||dBlurPct!=lastBlurPercent||depth!=priorDepth){
                 if(depth!=priorDepth)UpdateShadowRadius();
-                baseSigma=dRadius==0?0f:dRadius+Math.Min(depth,6)*.04f;
+                float sigma=Settings.DCompSigma(dBlur,dBlurPct);
+                baseSigma=sigma==0f?0f:sigma+Math.Min(depth,6)*.04f;
                 if(!cfg.Protect)refreshPhase=false;
                 Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
                 Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
@@ -1026,11 +1090,11 @@ class Glass : TrayForm {
                 dirty|=SyncShape(b);
                 nextShape=Tracking?movingUntil:dNow+350;
             }
-            if(dRadius>0&&cfg.Alpha>0)dirty|=RefreshBackdrop(b,dirty);
+            if(dBlur&&cfg.Alpha>0)dirty|=RefreshBackdrop(b,dirty);
             else PointerMoving=false;
             if(move&&shown&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
             if(dirty)Commit();
-            last=b;lastRadius=dRadius;
+            last=b;lastBlur=dBlur;lastBlurPercent=dBlurPct;
             return true;
         }finally{syncing=false;}
     }
@@ -1492,14 +1556,39 @@ class Glass : TrayForm {
         try{
             if(!Apply(NativeAlpha(percent)))return false;
             if(useHostBackdrop){
-                bool wantVisible=cfg.Radius>0&&percent>0;
+                bool wantVisible=cfg.Blur&&percent>0;
                 if(wantVisible!=hbVisible){
-                    UpdateHostBackdropBrush(cfg.Radius,wantVisible);
+                    UpdateHostBackdropBrush(cfg.BlurPercent,wantVisible);
                     HostBackdrop.RequestCommit();
                 }
             }
             return true;
         }catch{return false;}
+    }
+    internal void RefreshBlur(){
+        if(stopping||exitActive||!Same())return;
+        bool blurOn=cfg.Blur;
+        int blurPct=cfg.BlurPercent;
+        if(useHostBackdrop){
+            bool wantVisible=blurOn&&cfg.Alpha>0;
+            if(blurOn!=lastBlur||blurPct!=lastBlurPercent||wantVisible!=hbVisible){
+                UpdateHostBackdropBrush(blurPct,wantVisible);
+                HostBackdrop.RequestCommit();
+                lastBlur=blurOn;
+                lastBlurPercent=blurPct;
+            }
+            return;
+        }
+        if(blur!=Z){
+            float sigma=Settings.DCompSigma(blurOn,blurPct);
+            baseSigma=sigma==0f?0f:sigma+Math.Min(depth,6)*.04f;
+            if(!cfg.Protect)refreshPhase=false;
+            Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
+            Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
+            Commit();
+            lastBlur=blurOn;
+            lastBlurPercent=blurPct;
+        }
     }
     internal void RefreshColor(){
         if(stopping||!Same())return;
@@ -1522,13 +1611,14 @@ class Glass : TrayForm {
                 }else{
                     Place(root,-bounds.X,-bounds.Y);
                     SyncLayers();
-                    baseSigma=cfg.Radius==0?0f:cfg.Radius;
+                    baseSigma=Settings.DCompSigma(cfg.Blur,cfg.BlurPercent);
                     Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
                     Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
                     SyncShape(bounds);
                     Commit();
                 }
-                lastRadius=cfg.Radius;
+                lastBlur=cfg.Blur;
+                lastBlurPercent=cfg.BlurPercent;
                 ApplyModeAlpha();
                 return;
             }
@@ -1552,11 +1642,13 @@ class Glass : TrayForm {
             Place(root,-bounds.X,-bounds.Y);
             UpdateImage(bounds);
             SyncLayers();
-            baseSigma=cfg.Radius==0?0f:cfg.Radius+Math.Min(depth,6)*.04f;
+            float sigma=Settings.DCompSigma(cfg.Blur,cfg.BlurPercent);
+            baseSigma=sigma==0f?0f:sigma+Math.Min(depth,6)*.04f;
             Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
             Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
             SyncShape(bounds);
-            lastRadius=cfg.Radius;
+            lastBlur=cfg.Blur;
+            lastBlurPercent=cfg.BlurPercent;
         }else{
             refreshPhase=false;
             Check(Call<WithPtr>(root,10)(root,blur),"Restore primary blur");
@@ -2059,7 +2151,7 @@ sealed class Host {
             Font=new Font("Microsoft YaHei UI",10),BackColor=Color.FromArgb(247,249,252),FormBorderStyle=FormBorderStyle.FixedSingle,MinimizeBox=false,MaximizeBox=false};
         panel.SuspendLayout();
         panel.AutoScaleDimensions=new SizeF(96,96);panel.AutoScaleMode=AutoScaleMode.Dpi;
-        var header=Caption(panel,"实时高斯模糊 · 自动",22,10,230,36,ink);
+        var header=Caption(panel,"实时背景模糊 · 自动",22,10,230,36,ink);
         header.Font=new Font(panel.Font.FontFamily,15,FontStyle.Bold);
         var status=Caption(panel,"",208,10,219,36,teal);status.TextAlign=ContentAlignment.MiddleRight;
         var keys=Caption(panel,"",22,46,305,31,muted);
@@ -2088,16 +2180,20 @@ sealed class Host {
         mode.Items.AddRange(new object[]{"自动判断","纯色底","纹理背景 · 浅色字","纹理背景 · 深色字"});
         mode.SelectedIndex=cfg.Mode;panel.Controls.Add(mode);
         var controls=new TrackBar[5];var vals=new Label[5];var tags=new Label[5];
-        string[] names={"高斯模糊","背景透出比例","底色容差","边缘羽化","柔影强度"};
-        int[] min={0,0,0,0,0},max={48,100,32,100,65},defaults={cfg.Radius,cfg.Alpha,cfg.Tolerance,cfg.Feather,cfg.Shade};
+        string[] names={"模糊强度","背景透出比例","底色容差","边缘羽化","柔影强度"};
+        int[] min={Settings.MinBlurPercent,0,0,0,0},max={Settings.MaxBlurPercent,100,32,100,65},defaults={cfg.BlurPercent,cfg.Alpha,cfg.Tolerance,cfg.Feather,cfg.Shade};
+        var blurToggle=new CheckBox{Checked=cfg.Blur,Text="启用背景模糊",ForeColor=ink,Left=22,Top=127,Width=190,Height=25,Cursor=Cursors.Hand};
+        panel.Controls.Add(blurToggle);
         for(int i=0;i<5;i++){
             int y=128+58*i+(i>=2?38:0);
-            tags[i]=Caption(panel,names[i],22,y,204,23,ink);
-            vals[i]=Caption(panel,"",220,y,207,23,teal);vals[i].TextAlign=ContentAlignment.MiddleRight;
+            if(i>0)tags[i]=Caption(panel,names[i],22,y,204,23,ink);
+            vals[i]=Caption(panel,"",i==0?216:220,y,i==0?211:207,23,teal);vals[i].TextAlign=ContentAlignment.MiddleRight;
             controls[i]=Slider(panel,y+23,min[i],max[i],defaults[i]);
             controls[i].AccessibleName=names[i];
         }
-        var sigma=controls[0];var alpha=controls[1];var threshold=controls[2];
+        var blurSlider=controls[0];var alpha=controls[1];var threshold=controls[2];
+        blurSlider.LargeChange=5;
+        blurSlider.Enabled=cfg.Blur;
         var check=new CheckBox{Checked=cfg.Protect,Text="保护文字和图标（实验性）",ForeColor=ink,Left=24,Top=244,Width=360,Height=30,Cursor=Cursors.Hand};
         panel.Controls.Add(check);
         const string hint="通过托盘菜单可暂停、打开面板或完全退出。\n全屏窗口（如浏览器 F11、全屏游戏）不会应用。";
@@ -2119,7 +2215,16 @@ sealed class Host {
         };
         expand();
         Action labels=()=>{
-            vals[0].Text=sigma.Value+" px";
+            if(!cfg.Blur){
+                vals[0].Text="已关闭";
+                vals[0].ForeColor=muted;
+            }else if(blurSlider.Value<=Settings.MinBlurPercent){
+                vals[0].Text=blurSlider.Value+"%（系统默认）";
+                vals[0].ForeColor=teal;
+            }else{
+                vals[0].Text=blurSlider.Value+"%";
+                vals[0].ForeColor=teal;
+            }
             vals[1].Text=alpha.Value+"%";
             vals[2].Text=threshold.Value==0?"精确匹配":threshold.Value.ToString();
             vals[3].Text=controls[3].Value+"%";
@@ -2136,8 +2241,21 @@ sealed class Host {
             string text=restoring>0?(restoring+" 个窗口待恢复"):(paused?"已暂停":(workers.Count>0?workers.Count+" 个窗口":"等待窗口"));
             if(status.Text!=text)status.Text=text;
         };
-        sigma.ValueChanged+=(s,e)=>{
-            cfg.Radius=sigma.Value;changed();
+        blurToggle.CheckedChanged+=(s,e)=>{
+            cfg.Blur=blurToggle.Checked;
+            blurSlider.Enabled=cfg.Blur;
+            changed();
+            for(int i=workers.Count-1;i>=0;i--){
+                if(workers[i].Stopping)continue;
+                try{workers[i].RefreshBlur();}catch{DropAt(i);}
+            }
+        };
+        blurSlider.ValueChanged+=(s,e)=>{
+            cfg.BlurPercent=blurSlider.Value;changed();
+            for(int i=workers.Count-1;i>=0;i--){
+                if(workers[i].Stopping)continue;
+                try{workers[i].RefreshBlur();}catch{DropAt(i);}
+            }
         };
         alpha.ValueChanged+=(s,e)=>{
             cfg.Alpha=alpha.Value;changed();

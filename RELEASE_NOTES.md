@@ -1,3 +1,25 @@
+# WinGlass v2.0.22 — 模糊开关与百分比强度滑块 / Blur toggle & percentage slider
+
+- Windows 11 x64（Intel / AMD 64 位）：[下载 / Download WinGlass-v2.0.22-x64.exe](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.22/WinGlass-v2.0.22-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.22/WinGlass-v2.0.22-x64.exe.sha256)
+- Windows 11 ARM64（Snapdragon X / Surface ARM / ARM 虚拟机）：[下载 / Download WinGlass-v2.0.22-arm64.exe](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.22/WinGlass-v2.0.22-arm64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.22/WinGlass-v2.0.22-arm64.exe.sha256)
+
+- **全新模糊控制逻辑**：改为 **「启用背景模糊」开关 + 「模糊强度」百分比滑块（30%–100%）**，不再使用容易让人误解的 `px` 单位：
+  - 关闭开关：完全不模糊，滑块自动禁用；
+  - **30%（系统默认）**：直接使用 Windows 11 DWM 原生 `HostBackdropBrush` 自带模糊，不叠加任何额外高斯模糊；
+  - **31%–100%**：平滑叠加额外高斯模糊至系统允许上限 `250.0f`；
+  - 调整立即生效，从 `100%` 拖回 `30%` 也会实时恢复，不冻结背景。
+- **自动迁移旧配置**：设置升级为 `AppearanceV2`（`HKCU\Software\WinGlass\Auto`），自动读取并迁移旧版 `AppearanceV1`。
+- **验证结果**：x64 专项测试全部通过（`--pure` 39/39、`--panel` 33/33、`--stack-flicker` 12/12、`--flicker` 8/8）；实测黑白边界亮度 `off=11`、`30%=32`、`100%=105`、回切 `30%=32`。ARM64 版已交叉编译并通过 PE 头校验（`Machine=0xAA64`、`Magic=0x020B`），尚未在实体 ARM64 设备上实测。
+
+- Replaced the pixel radius slider with an **Enable background blur** toggle and a **30%–100%** strength slider (`30%` = pure Windows 11 DWM `HostBackdropBrush`, `31%–100%` = extra Gaussian blur up to `250.0f`). Settings migrate automatically from `AppearanceV1` to `AppearanceV2`.
+- Focused x64 tests passed (`--pure` 39/39, `--panel` 33/33, `--stack-flicker` 12/12, `--flicker` 8/8). ARM64 build cross-compiled and PE-verified on x64 hardware; physical ARM64 testing remains pending.
+
+升级前请从托盘完全退出旧版，再运行新版。原有外观设置会自动迁移保留。
+
+Exit the previous version from the tray before launching the new executable. Existing appearance settings migrate automatically.
+
+---
+
 # WinGlass v2.0.21 — Windows 11 全架构适配（x64 + ARM64） / Windows 11 x64 & ARM64 support
 
 - Windows 11 x64（Intel / AMD 64 位）：[下载 / Download WinGlass-v2.0.21-x64.exe](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.21/WinGlass-v2.0.21-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.21/WinGlass-v2.0.21-x64.exe.sha256)
