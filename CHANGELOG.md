@@ -4,6 +4,13 @@
 
 ---
 
+## v2.0.20 — 原生 HostBackdrop 背景模糊 / Native HostBackdrop blur
+
+- 普通模式改用 Windows 11 原生 `Windows.UI.Composition` `HostBackdropBrush` 与 `GaussianBlurEffect`（配合 `DWMWA_USE_HOSTBACKDROPBRUSH` 与原生圆角几何裁切），不再通过未公开 `#147` 共享缩略图接口手动克隆下层窗口，保留多层真实透视与 Wallpaper Engine 动态壁纸支持；若系统关闭透明效果或初始化失败则自动回退到原有 DComp 路径，实验性前景保护仍可在同一窗口上双向切换。
+- 修复多层叠加下将模糊半径切到 0 再恢复时复用旧 `HostBackdropBrush` 导致的背景冻结问题：隐藏时仅关闭视觉可见性，切换非零半径时直接原子替换为新的背景画刷对。
+- 专项测试全部通过：`--pure` 33/33、`--stack-flicker` 9/9（双层/三层透色、底层实时更新、0/5 px 模糊、圆角裁切、保护模式切换及 `ULW_ALPHA` 72/72 无异常，最长 tick 1 ms）、`--flicker` 8/8（144/144 无异常）。未修改 CatCursor 或 MPO。实际显示器的视觉表现仍需肉眼确认。
+- Normal mode now renders live blur via Windows 11's native `Windows.UI.Composition` `HostBackdropBrush` and `GaussianBlurEffect` with rounded-rectangle geometry clipping instead of cloning lower windows with undocumented `#147` thumbnails, while preserving multi-layer transparency, Wallpaper Engine, and automatic DComp fallback. Focused tests passed (`--pure` 33/33, `--stack-flicker` 9/9, `--flicker` 8/8); no CatCursor or MPO changes. Physical display behavior remains to be confirmed visually.
+
 ## v2.0.19 — 多层窗口合成 / Single-pass backdrop
 
 - 普通模式按叠放顺序和实际透明度混合原始窗口及桌面，最后统一模糊一次，不再读取下层 WinGlass 玻璃窗口。较深层的轮廓可能比以前稍清晰。实验性前景保护保留原有路径。

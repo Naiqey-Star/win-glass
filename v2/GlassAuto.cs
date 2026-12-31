@@ -19,7 +19,302 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.19"; }
+static class Release { internal const string Version="2.0.20"; }
+
+// Native Windows 11 Windows.UI.Composition HostBackdropBrush engine.
+// Used for ordinary backdrop mode (!cfg.Protect) to avoid undocumented #147
+// thumbnail cloning and legacy DComp Gaussian filter dirty-rect flicker.
+static class HostBackdrop {
+    [StructLayout(LayoutKind.Sequential)] struct DQOpts { public int size,threadType,aptType; }
+    [StructLayout(LayoutKind.Sequential)] struct Vec2 { public float x,y; }
+
+    [DllImport("CoreMessaging.dll")] static extern int CreateDispatcherQueueController(DQOpts opts,out IntPtr ctrl);
+    [DllImport("combase.dll",CharSet=CharSet.Unicode)] static extern int WindowsCreateString(string s,int len,out IntPtr hs);
+    [DllImport("combase.dll")] static extern int WindowsDeleteString(IntPtr hs);
+    [DllImport("combase.dll")] static extern int RoInitialize(int initType);
+    [DllImport("combase.dll")] static extern int RoActivateInstance(IntPtr classId,out IntPtr instance);
+    [DllImport("combase.dll")] static extern int RoGetActivationFactory(IntPtr classId,ref Guid iid,out IntPtr factory);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attr,ref int val,int sz);
+
+    const int DwmUseHostBackdropBrush=17;
+    const int LoadStatusSucceeded=2;
+
+    static readonly Guid IidCompositor=new Guid("b403ca50-7f8c-4e83-985f-cc45060036d8");
+    static readonly Guid IidCompositor3=new Guid("c9dd8ef0-6eb1-4e3c-a658-675d9c64d4ab");
+    static readonly Guid IidCompositor5=new Guid("48ea31ad-7fcd-4076-a79c-90cc4b852c9b");
+    static readonly Guid IidCompositor6=new Guid("7a38b2bd-cec8-4eeb-830f-d8d07aedebc3");
+    static readonly Guid IidDesktopInterop=new Guid("29E691FA-4567-4DCA-B319-D0F207EB6807");
+    static readonly Guid IidCompositionTarget=new Guid("a1bea8ba-d726-4663-8129-6b5e7927ffa6");
+    static readonly Guid IidVisual=new Guid("117e202d-a859-4c89-873b-c2aa566788e3");
+    static readonly Guid IidCompositionBrush=new Guid("ab0d7608-30c0-40e9-b568-b60a6bd1fb46");
+    static readonly Guid IidEffectSourceParameterFactory=new Guid("b3d9f276-aba3-4724-acf3-d0397464db1c");
+    static readonly Guid IidCompositionGeometry=new Guid("e985217c-6a17-4207-abd8-5fd3dd612a9d");
+    static readonly Guid IidCompositionClip=new Guid("1ccd2a52-cfc7-4ace-9983-146bb8eb6a3c");
+    static readonly Guid IidPropertyValueStatics=new Guid("629bdbc8-d932-4ff4-96b9-8d96c5c1e858");
+    static readonly Guid IidClosable=new Guid("30d5a829-7fa4-4026-83bb-d75bae4ea99e");
+    static readonly Guid IidGraphicsEffect=new Guid("cb51c0ce-8fe6-4636-b202-861faa07d8f3");
+    static readonly Guid IidGraphicsEffectSource=new Guid("2d8f9ddc-4339-4eb9-9216-f9deb75658a2");
+
+    delegate int Method0(IntPtr self);
+    delegate int OutPtr(IntPtr self,out IntPtr p);
+    delegate int InPtr(IntPtr self,IntPtr p);
+    delegate int InBool(IntPtr self,[MarshalAs(UnmanagedType.I1)] bool v);
+    delegate int InPtrOutPtr(IntPtr self,IntPtr a,out IntPtr b);
+    delegate int CreateTargetDel(IntPtr self,IntPtr hwnd,int topmost,out IntPtr target);
+    delegate int PutVec2(IntPtr self,Vec2 v);
+    delegate int SetSrcParam(IntPtr self,IntPtr nameHstr,IntPtr brush);
+    delegate int CreateSingleDel(IntPtr self,float v,out IntPtr pv);
+    delegate int CreateUInt32Del(IntPtr self,uint v,out IntPtr pv);
+    delegate int GetInt(IntPtr self,out int v);
+
+    [ComImport,Guid("cb51c0ce-8fe6-4636-b202-861faa07d8f3"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IGraphicsEffect {
+        [PreserveSig] int GetIids(out uint count,out IntPtr iids);
+        [PreserveSig] int GetRuntimeClassName(out IntPtr name);
+        [PreserveSig] int GetTrustLevel(out int level);
+        [PreserveSig] int get_Name(out IntPtr name);
+        [PreserveSig] int put_Name(IntPtr name);
+    }
+    [ComImport,Guid("2d8f9ddc-4339-4eb9-9216-f9deb75658a2"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IGraphicsEffectSource {
+        [PreserveSig] int GetIids(out uint count,out IntPtr iids);
+        [PreserveSig] int GetRuntimeClassName(out IntPtr name);
+        [PreserveSig] int GetTrustLevel(out int level);
+    }
+    [ComImport,Guid("2fc57384-a068-44d7-a331-30982fcf7177"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IGraphicsEffectD2D1Interop {
+        [PreserveSig] int GetEffectId(out Guid id);
+        [PreserveSig] int GetNamedPropertyMapping([MarshalAs(UnmanagedType.LPWStr)] string name,out uint index,out uint mapping);
+        [PreserveSig] int GetPropertyCount(out uint count);
+        [PreserveSig] int GetProperty(uint index,out IntPtr value);
+        [PreserveSig] int GetSource(uint index,out IntPtr source);
+        [PreserveSig] int GetSourceCount(out uint count);
+    }
+
+    sealed class BlurEffectDef : IGraphicsEffect,IGraphicsEffectSource,IGraphicsEffectD2D1Interop {
+        static readonly Guid ClsidD2D1GaussianBlur=new Guid("1feb6d69-2fe6-4ac9-8c58-1d7f93e7a6a5");
+        readonly IntPtr pvStatics,srcParam;
+        readonly float sigma;
+        internal BlurEffectDef(IntPtr pvStatics,IntPtr srcParam,float sigma){
+            this.pvStatics=pvStatics;this.srcParam=srcParam;this.sigma=sigma;
+        }
+        public int GetIids(out uint c,out IntPtr iids){c=0;iids=IntPtr.Zero;return 0;}
+        public int GetRuntimeClassName(out IntPtr n){n=HStr("WinGlass.GaussianBlurEffect");return 0;}
+        public int GetTrustLevel(out int l){l=0;return 0;}
+        public int get_Name(out IntPtr n){n=HStr("Blur");return 0;}
+        public int put_Name(IntPtr n){return 0;}
+        public int GetEffectId(out Guid id){id=ClsidD2D1GaussianBlur;return 0;}
+        public int GetNamedPropertyMapping(string prop,out uint index,out uint mapping){
+            if(prop=="BlurAmount"){index=0;mapping=1;return 0;}
+            if(prop=="Optimization"){index=1;mapping=1;return 0;}
+            if(prop=="BorderMode"){index=2;mapping=1;return 0;}
+            index=0;mapping=0;return unchecked((int)0x80070057);
+        }
+        public int GetPropertyCount(out uint count){count=3;return 0;}
+        public int GetProperty(uint index,out IntPtr value){
+            if(index==0)return Vt<CreateSingleDel>(pvStatics,14)(pvStatics,sigma,out value);
+            if(index==1)return Vt<CreateUInt32Del>(pvStatics,11)(pvStatics,1u,out value);
+            if(index==2)return Vt<CreateUInt32Del>(pvStatics,11)(pvStatics,1u,out value);
+            value=IntPtr.Zero;return unchecked((int)0x80070057);
+        }
+        public int GetSource(uint index,out IntPtr source){
+            if(index==0){Marshal.AddRef(srcParam);source=srcParam;return 0;}
+            source=IntPtr.Zero;return unchecked((int)0x80070057);
+        }
+        public int GetSourceCount(out uint count){count=1;return 0;}
+    }
+
+    static bool initialized,available;
+    static IntPtr dqc,compositor,icomp,icomp3,icomp5,icomp6,idesk,pvStatics,hBackdrop,srcParam,srcAsGfx;
+    static readonly Dictionary<int,IntPtr> factories=new Dictionary<int,IntPtr>();
+
+    static IntPtr HStr(string s){
+        IntPtr h;
+        int hr=WindowsCreateString(s,s.Length,out h);
+        if(hr<0)throw new Exception("WindowsCreateString "+hr.ToString("X8"));
+        return h;
+    }
+    static void Check(int hr,string action){
+        if(hr<0)throw new Exception(action+" "+hr.ToString("X8"));
+    }
+    static T Vt<T>(IntPtr obj,int slot) where T:class{
+        return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(obj),slot*IntPtr.Size),typeof(T));
+    }
+    static IntPtr QI(IntPtr obj,Guid iid){
+        IntPtr p;
+        Check(Marshal.QueryInterface(obj,ref iid,out p),"QI "+iid);
+        return p;
+    }
+    static void Rel(ref IntPtr p){
+        IntPtr q=p;p=IntPtr.Zero;
+        if(q!=IntPtr.Zero)try{Marshal.Release(q);}catch{}
+    }
+    internal static void CloseAndRelease(ref IntPtr p){
+        IntPtr q=p;p=IntPtr.Zero;
+        if(q==IntPtr.Zero)return;
+        try{
+            Guid iid=IidClosable;
+            IntPtr closable;
+            if(Marshal.QueryInterface(q,ref iid,out closable)==0&&closable!=IntPtr.Zero){
+                try{Vt<Method0>(closable,6)(closable);}catch{}
+                finally{try{Marshal.Release(closable);}catch{}}
+            }
+        }catch{}
+        try{Marshal.Release(q);}catch{}
+    }
+    static bool TransparencyEnabled(){
+        try{
+            using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")){
+                if(key==null)return true;
+                object raw=key.GetValue("EnableTransparency");
+                if(raw is int)return (int)raw!=0;
+            }
+        }catch{}
+        return true;
+    }
+    internal static bool CanUse(){
+        if(!TransparencyEnabled())return false;
+        return TryInit();
+    }
+    static bool TryInit(){
+        if(initialized)return available;
+        initialized=true;
+        IntPtr clsComp=IntPtr.Zero,clsPV=IntPtr.Zero,clsSrc=IntPtr.Zero,srcFactory=IntPtr.Zero;
+        try{
+            int ro=RoInitialize(0);
+            if(ro<0&&ro!=unchecked((int)0x80010106))return false;
+            int dq=CreateDispatcherQueueController(new DQOpts{size=12,threadType=2,aptType=2},out dqc);
+            if(dq<0&&dq!=unchecked((int)0x800700B7))return false;
+            clsComp=HStr("Windows.UI.Composition.Compositor");
+            Check(RoActivateInstance(clsComp,out compositor),"Activate Compositor");
+            icomp=QI(compositor,IidCompositor);
+            icomp3=QI(compositor,IidCompositor3);
+            icomp5=QI(compositor,IidCompositor5);
+            icomp6=QI(compositor,IidCompositor6);
+            idesk=QI(compositor,IidDesktopInterop);
+            clsPV=HStr("Windows.Foundation.PropertyValue");
+            Guid iidPV=IidPropertyValueStatics;
+            Check(RoGetActivationFactory(clsPV,ref iidPV,out pvStatics),"PVStatics");
+            clsSrc=HStr("Windows.UI.Composition.CompositionEffectSourceParameter");
+            Guid iidSrc=IidEffectSourceParameterFactory;
+            Check(RoGetActivationFactory(clsSrc,ref iidSrc,out srcFactory),"SrcFactory");
+            hBackdrop=HStr("backdrop");
+            Check(Vt<InPtrOutPtr>(srcFactory,6)(srcFactory,hBackdrop,out srcParam),"CreateSrcParam");
+            srcAsGfx=QI(srcParam,IidGraphicsEffectSource);
+            available=true;
+            return true;
+        }catch(Exception ex){
+            Debug.WriteLine("HostBackdrop init failed: "+ex);
+            available=false;
+            return false;
+        }finally{
+            Rel(ref srcFactory);
+            if(clsSrc!=IntPtr.Zero)WindowsDeleteString(clsSrc);
+            if(clsPV!=IntPtr.Zero)WindowsDeleteString(clsPV);
+            if(clsComp!=IntPtr.Zero)WindowsDeleteString(clsComp);
+        }
+    }
+    static IntPtr GetFactory(int radius){
+        IntPtr cached;
+        if(factories.TryGetValue(radius,out cached))return cached;
+        IntPtr blurUnk=IntPtr.Zero,blurIface=IntPtr.Zero,factory=IntPtr.Zero;
+        try{
+            var def=new BlurEffectDef(pvStatics,srcAsGfx,radius);
+            blurUnk=Marshal.GetIUnknownForObject(def);
+            blurIface=QI(blurUnk,IidGraphicsEffect);
+            Check(Vt<InPtrOutPtr>(icomp,11)(icomp,blurIface,out factory),"CreateEffectFactory");
+            int status;
+            Check(Vt<GetInt>(factory,8)(factory,out status),"Effect LoadStatus");
+            if(status!=LoadStatusSucceeded)throw new Exception("Effect LoadStatus "+status);
+            factories[radius]=factory;
+            IntPtr result=factory;factory=IntPtr.Zero;
+            return result;
+        }finally{
+            Rel(ref factory);
+            Rel(ref blurIface);
+            Rel(ref blurUnk);
+        }
+    }
+    internal static void SetWindowFlag(IntPtr hwnd,bool enable){
+        int val=enable?1:0;
+        Check(DwmSetWindowAttribute(hwnd,DwmUseHostBackdropBrush,ref val,4),"DWMWA_USE_HOSTBACKDROPBRUSH");
+    }
+    internal static void TryClearWindowFlag(IntPtr hwnd){
+        try{int val=0;DwmSetWindowAttribute(hwnd,DwmUseHostBackdropBrush,ref val,4);}catch{}
+    }
+    internal static void CreateTarget(IntPtr hwnd,out IntPtr target,out IntPtr targetBase){
+        target=IntPtr.Zero;targetBase=IntPtr.Zero;
+        Check(Vt<CreateTargetDel>(idesk,3)(idesk,hwnd,1,out target),"CreateDesktopWindowTarget");
+        try{targetBase=QI(target,IidCompositionTarget);}
+        catch{CloseAndRelease(ref target);throw;}
+    }
+    internal static void CreateSprite(out IntPtr sprite,out IntPtr visual){
+        sprite=IntPtr.Zero;visual=IntPtr.Zero;
+        Check(Vt<OutPtr>(icomp,22)(icomp,out sprite),"CreateSpriteVisual");
+        try{visual=QI(sprite,IidVisual);}
+        catch{CloseAndRelease(ref sprite);throw;}
+    }
+    internal static void CreateRoundedClip(out IntPtr rounded,out IntPtr geomClip,IntPtr visual){
+        rounded=IntPtr.Zero;geomClip=IntPtr.Zero;
+        IntPtr geom=IntPtr.Zero,clip=IntPtr.Zero;
+        try{
+            Check(Vt<OutPtr>(icomp5,20)(icomp5,out rounded),"CreateRoundedRectangleGeometry");
+            geom=QI(rounded,IidCompositionGeometry);
+            Check(Vt<InPtrOutPtr>(icomp6,7)(icomp6,geom,out geomClip),"CreateGeometricClip");
+            clip=QI(geomClip,IidCompositionClip);
+            Check(Vt<InPtr>(visual,15)(visual,clip),"put_Clip");
+        }catch{
+            CloseAndRelease(ref geomClip);
+            CloseAndRelease(ref rounded);
+            throw;
+        }finally{
+            Rel(ref clip);
+            Rel(ref geom);
+        }
+    }
+    internal static void CreateBackdrop(out IntPtr hbb,out IntPtr hbbBrush){
+        hbb=IntPtr.Zero;hbbBrush=IntPtr.Zero;
+        Check(Vt<OutPtr>(icomp3,6)(icomp3,out hbb),"CreateHostBackdropBrush");
+        try{hbbBrush=QI(hbb,IidCompositionBrush);}
+        catch{CloseAndRelease(ref hbb);throw;}
+    }
+    internal static void CreateBlurBrush(int radius,IntPtr hbbBrush,out IntPtr effectBrush,out IntPtr effectAsBrush){
+        effectBrush=IntPtr.Zero;effectAsBrush=IntPtr.Zero;
+        IntPtr factory=GetFactory(radius);
+        Check(Vt<OutPtr>(factory,6)(factory,out effectBrush),"CreateBrush");
+        try{
+            Check(Vt<SetSrcParam>(effectBrush,7)(effectBrush,hBackdrop,hbbBrush),"SetSourceParameter");
+            effectAsBrush=QI(effectBrush,IidCompositionBrush);
+        }catch{
+            CloseAndRelease(ref effectBrush);
+            throw;
+        }
+    }
+    internal static void SetVisualSize(IntPtr visual,float w,float h){
+        Check(Vt<PutVec2>(visual,36)(visual,new Vec2{x=w,y=h}),"put_Size");
+    }
+    internal static void ClearVisualClip(IntPtr visual){
+        Check(Vt<InPtr>(visual,15)(visual,IntPtr.Zero),"clear_Clip");
+    }
+    internal static void SetVisualVisible(IntPtr visual,bool visible){
+        Check(Vt<InBool>(visual,19)(visual,visible),"put_IsVisible");
+    }
+    internal static void SetSpriteBrush(IntPtr sprite,IntPtr brush){
+        Check(Vt<InPtr>(sprite,7)(sprite,brush),"put_Brush");
+    }
+    internal static void SetRoundedRect(IntPtr rounded,float w,float h,float r){
+        Check(Vt<PutVec2>(rounded,11)(rounded,new Vec2{x=w,y=h}),"RRSize");
+        Check(Vt<PutVec2>(rounded,7)(rounded,new Vec2{x=r,y=r}),"RRCorner");
+    }
+    internal static void SetRoot(IntPtr targetBase,IntPtr visual){
+        Check(Vt<InPtr>(targetBase,7)(targetBase,visual),"put_Root");
+    }
+    internal static void RequestCommit(){
+        IntPtr asyncOp;
+        if(Vt<OutPtr>(icomp5,25)(icomp5,out asyncOp)>=0&&asyncOp!=IntPtr.Zero)
+            Rel(ref asyncOp);
+    }
+}
 
 sealed class Settings {
     public int Radius=5, Alpha=25, Tolerance=4, Feather=93, Shade=18, Mode=0;
@@ -155,6 +450,9 @@ class Glass : TrayForm {
     static readonly IntPtr Z=IntPtr.Zero;
     static readonly uint selfPid=(uint)Process.GetCurrentProcess().Id;
     IntPtr device,d3,output,root,blur,alternate,viewport,clip;
+    bool useHostBackdrop,hbVisible;
+    IntPtr hbTarget,hbTargetBase,hbSprite,hbVisual,hbRounded,hbGeomClip,hbBackdrop,hbBackdropBrush,hbEffectBrush,hbEffectAsBrush;
+    int hbBrushRadius=-1;
     [DllImport("user32")] static extern bool IsZoomed(IntPtr h);
     [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32")] static extern bool GetCursorPos(out Point point);
@@ -202,6 +500,11 @@ class Glass : TrayForm {
         bool custom=SyncRegion(b);
         int radius=Corner(pref,Style(target,-16),custom||IsZoomed(target)||snapped,GetDpiForWindow(target));
         if(radius==corner&&b.Size==last.Size)return false;
+        if(useHostBackdrop){
+            HostBackdrop.SetRoundedRect(hbRounded,b.Width,b.Height,radius);
+            corner=radius;
+            return true;
+        }
         // IDCompositionRectangleClip is in local coordinates, outside the blur.
         Check(Call<WithFloat>(clip,4)(clip,0),"Clip left");
         Check(Call<WithFloat>(clip,6)(clip,0),"Clip top");
@@ -249,17 +552,99 @@ class Glass : TrayForm {
         if(retired.Count!=0)Check(Call<Method>(device,4)(device),"WaitForCommitCompletion");
         ReleaseRetired();
     }
-    void Shutdown(){
-        Unwatch();
+    void ShutdownHostBackdrop(){
+        if(hbTargetBase!=Z){try{HostBackdrop.SetRoot(hbTargetBase,Z);}catch{}}
+        if(hbSprite!=Z){try{HostBackdrop.SetSpriteBrush(hbSprite,Z);}catch{}}
+        if(hbVisual!=Z){try{HostBackdrop.ClearVisualClip(hbVisual);}catch{}}
+        Drop(ref hbTargetBase);
+        Drop(ref hbVisual);
+        Drop(ref hbBackdropBrush);
+        Drop(ref hbEffectAsBrush);
+        HostBackdrop.CloseAndRelease(ref hbTarget);
+        HostBackdrop.CloseAndRelease(ref hbSprite);
+        HostBackdrop.CloseAndRelease(ref hbGeomClip);
+        HostBackdrop.CloseAndRelease(ref hbRounded);
+        HostBackdrop.CloseAndRelease(ref hbEffectBrush);
+        HostBackdrop.CloseAndRelease(ref hbBackdrop);
+        if(useHostBackdrop&&IsHandleCreated)HostBackdrop.TryClearWindowFlag(Handle);
+        useHostBackdrop=false;hbVisible=false;hbBrushRadius=-1;corner=-1;lastRadius=-1;
+    }
+    void ShutdownDComp(){
         ReleaseRetired();
         foreach(var layer in layers)layer.Free();
         layers.Clear();hasWE=false;
         FreeForeground();Drop(ref viewport);Drop(ref clip);Drop(ref root);Drop(ref blur);Drop(ref alternate);
+        if(output!=Z){
+            Drop(ref output);
+            if(device!=Z)try{Call<Method>(device,3)(device);}catch{}
+        }
         refreshPhase=false;PointerMoving=false;corner=-1;nextShape=0;nextRefresh=0;
-        Drop(ref output);Drop(ref d3);Drop(ref device);
-        last=Rectangle.Empty;lastRadius=-1;calibrated=false;depth=0;
+        Drop(ref d3);Drop(ref device);
+        lastRadius=-1;calibrated=false;depth=0;
     }
-    void BeginScene(){
+    void Shutdown(){
+        Unwatch();
+        ShutdownHostBackdrop();
+        ShutdownDComp();
+        last=Rectangle.Empty;
+    }
+    void UpdateHostBackdropBrush(int radius,bool visible){
+        if(!visible){
+            if(hbVisible){HostBackdrop.SetVisualVisible(hbVisual,false);hbVisible=false;}
+            return;
+        }
+        if(hbBrushRadius!=radius||hbEffectBrush==Z){
+            IntPtr nextBackdrop=Z,nextBackdropBrush=Z,nextEffect=Z,nextAsBrush=Z;
+            try{
+                HostBackdrop.CreateBackdrop(out nextBackdrop,out nextBackdropBrush);
+                HostBackdrop.CreateBlurBrush(radius,nextBackdropBrush,out nextEffect,out nextAsBrush);
+                HostBackdrop.SetSpriteBrush(hbSprite,nextAsBrush);
+            }catch{
+                Drop(ref nextAsBrush);
+                HostBackdrop.CloseAndRelease(ref nextEffect);
+                Drop(ref nextBackdropBrush);
+                HostBackdrop.CloseAndRelease(ref nextBackdrop);
+                throw;
+            }
+            Drop(ref hbEffectAsBrush);
+            HostBackdrop.CloseAndRelease(ref hbEffectBrush);
+            Drop(ref hbBackdropBrush);
+            HostBackdrop.CloseAndRelease(ref hbBackdrop);
+            hbBackdrop=nextBackdrop;
+            hbBackdropBrush=nextBackdropBrush;
+            hbEffectBrush=nextEffect;
+            hbEffectAsBrush=nextAsBrush;
+            hbBrushRadius=radius;
+        }
+        if(!hbVisible){HostBackdrop.SetVisualVisible(hbVisual,true);hbVisible=true;}
+    }
+    void BeginHostBackdrop(Rectangle b){
+        HostBackdrop.SetWindowFlag(Handle,true);
+        HostBackdrop.CreateTarget(Handle,out hbTarget,out hbTargetBase);
+        HostBackdrop.CreateSprite(out hbSprite,out hbVisual);
+        HostBackdrop.CreateRoundedClip(out hbRounded,out hbGeomClip,hbVisual);
+        HostBackdrop.SetVisualSize(hbVisual,b.Width,b.Height);
+        HostBackdrop.SetRoundedRect(hbRounded,b.Width,b.Height,0);
+        int radius=cfg.Radius;
+        bool wantVisible=radius>0&&cfg.Alpha>0;
+        hbVisible=true;
+        UpdateHostBackdropBrush(radius,wantVisible);
+        HostBackdrop.SetRoot(hbTargetBase,hbVisual);
+        useHostBackdrop=true;
+        corner=-1;
+        lastRadius=radius;
+    }
+    void BeginScene(Rectangle b){
+        if(!cfg.Protect&&HostBackdrop.CanUse()){
+            try{BeginHostBackdrop(b);return;}
+            catch(Exception ex){
+                Debug.WriteLine("HostBackdrop attach failed, falling back to DComp: "+ex);
+                ShutdownHostBackdrop();
+            }
+        }
+        BeginDComp();
+    }
+    void BeginDComp(){
         Guid desktop=new Guid("5f4633fe-1e08-4cb8-8c75-ce24333f5602"),effects=new Guid("0987cb06-f916-48bf-8d35-ce7641781bd9");
         Check(DCompositionCreateDevice3(Z,ref desktop,out device),"DComp");
         Check(Marshal.QueryInterface(device,ref effects,out d3),"Device3");
@@ -534,45 +919,70 @@ class Glass : TrayForm {
             // Establish destination HWND geometry and Z-order before registering
             // its DWM surfaces on first attach (the known working Flow path).
             if(!shown&&move&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
-            if(device==Z)BeginScene();
-            int radius=cfg.Radius;
-            bool dirty=move||radius!=lastRadius;
+            if(!useHostBackdrop&&device==Z)BeginScene(b);
+            if(useHostBackdrop){
+                int radius=cfg.Radius;
+                long now=clock.ElapsedMilliseconds;
+                bool geometry=last!=Rectangle.Empty&&last!=b;
+                bool hbDirty=!shown||last.Size!=b.Size;
+                if(last.Size!=b.Size)HostBackdrop.SetVisualSize(hbVisual,b.Width,b.Height);
+                bool wantVisible=radius>0&&cfg.Alpha>0;
+                if(radius!=lastRadius||wantVisible!=hbVisible){
+                    UpdateHostBackdropBrush(radius,wantVisible);
+                    hbDirty=true;
+                }
+                if(geometry){
+                    movingUntil=now+MotionTailMs;
+                    nextShape=Math.Min(nextShape,movingUntil);
+                }
+                if(last.Size!=b.Size||now>=nextShape){
+                    hbDirty|=SyncShape(b);
+                    nextShape=Tracking?movingUntil:now+350;
+                }
+                PointerMoving=false;
+                if(move&&shown&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
+                if(hbDirty)HostBackdrop.RequestCommit();
+                last=b;lastRadius=radius;
+                return true;
+            }
+            int dRadius=cfg.Radius;
+            bool dirty=move||dRadius!=lastRadius;
             if(move){Place(root,-b.X,-b.Y);if(container!=Z)UpdateImage(b);}
             int priorDepth=depth;
-            long now=clock.ElapsedMilliseconds;
-            bool geometry=last!=Rectangle.Empty&&last!=b;
-            bool checkLower=lowerChanged||geometry||Tracking;
+            long dNow=clock.ElapsedMilliseconds;
+            bool dGeometry=last!=Rectangle.Empty&&last!=b;
+            bool checkLower=lowerChanged||dGeometry||Tracking;
             lowerChanged=false;
-            if(checkLower&&!order&&now<nextScan&&SyncGeometry()){
-                dirty=true;geometry=true;
+            if(checkLower&&!order&&dNow<nextScan&&SyncGeometry()){
+                dirty=true;dGeometry=true;
             }
-            if(order||now>=nextScan||layers.Count==0){
+            if(order||dNow>=nextScan||layers.Count==0){
                 bool changed=SyncLayers();
                 dirty|=changed;
-                if(changed&&last!=Rectangle.Empty&&checkLower)geometry=true;
+                if(changed&&last!=Rectangle.Empty&&checkLower)dGeometry=true;
                 nextScan=clock.ElapsedMilliseconds+125;
             }
-            if(radius!=lastRadius||depth!=priorDepth){
+            if(dRadius!=lastRadius||depth!=priorDepth){
                 if(depth!=priorDepth)UpdateShadowRadius();
-                baseSigma=radius==0?0f:radius+Math.Min(depth,6)*.04f;
+                baseSigma=dRadius==0?0f:dRadius+Math.Min(depth,6)*.04f;
                 if(!cfg.Protect)refreshPhase=false;
                 Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
                 Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
             }
-            if(geometry){
-                movingUntil=now+MotionTailMs;
+            if(dGeometry){
+                movingUntil=dNow+MotionTailMs;
                 // Check the final corner/snap state once motion settles.
                 nextShape=Math.Min(nextShape,movingUntil);
             }
-            if(last.Size!=b.Size||now>=nextShape){
+            if(last.Size!=b.Size||dNow>=nextShape){
                 dirty|=SyncShape(b);
-                nextShape=Tracking?movingUntil:now+350;
+                nextShape=Tracking?movingUntil:dNow+350;
             }
-            if(radius>0&&cfg.Alpha>0)dirty|=RefreshBackdrop(b,dirty);
+            if(dRadius>0&&cfg.Alpha>0)dirty|=RefreshBackdrop(b,dirty);
             else PointerMoving=false;
             if(move&&shown&&!SetWindowPos(Handle,target,b.X,b.Y,b.Width,b.Height,options))return false;
             if(dirty)Commit();
-            last=b;lastRadius=radius;
+            last=b;lastRadius=dRadius;
             return true;
         }finally{syncing=false;}
     }
@@ -907,7 +1317,9 @@ class Glass : TrayForm {
     internal bool TestCalibrated{get{return calibrated;}}
     internal bool TestContains(IntPtr h){return layers.Exists(x=>x.hwnd==h);}
     internal bool TestInPlace(){return InPlace();}
+    internal bool TestHostBackdrop{get{return useHostBackdrop;}}
     internal bool TestIndependent(IntPtr[] handles,int top){
+        if(useHostBackdrop)return true;
         if(layers.Exists(x=>x.glass!=null))return false;
         int previous=-1;
         for(int n=top-1;n>=0;n--){
@@ -1028,7 +1440,17 @@ class Glass : TrayForm {
     internal bool SetBackdrop(int percent){
         if(stopping||exitActive||!Same())return false;
         revealStart=-1; // Direct slider input wins over an unfinished entrance.
-        try{return Apply(NativeAlpha(percent));}catch{return false;}
+        try{
+            if(!Apply(NativeAlpha(percent)))return false;
+            if(useHostBackdrop){
+                bool wantVisible=cfg.Radius>0&&percent>0;
+                if(wantVisible!=hbVisible){
+                    UpdateHostBackdropBrush(cfg.Radius,wantVisible);
+                    HostBackdrop.RequestCommit();
+                }
+            }
+            return true;
+        }catch{return false;}
     }
     internal void RefreshColor(){
         if(stopping||!Same())return;
@@ -1036,10 +1458,34 @@ class Glass : TrayForm {
     }
     internal void RefreshProtection(){
         if(stopping||exitActive||!Same())return;
-        refreshPhase=false;
-        Check(Call<WithPtr>(root,10)(root,blur),"Restore primary blur");
-        Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Restore radius");
+        Rectangle bounds=last;
         if(!cfg.Protect){
+            if(useHostBackdrop){
+                ApplyModeAlpha();
+                return;
+            }
+            if(device!=Z&&HostBackdrop.CanUse()){
+                ShutdownDComp();
+                BeginScene(bounds);
+                if(useHostBackdrop){
+                    SyncShape(bounds);
+                    HostBackdrop.RequestCommit();
+                }else{
+                    Place(root,-bounds.X,-bounds.Y);
+                    SyncLayers();
+                    baseSigma=cfg.Radius==0?0f:cfg.Radius;
+                    Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
+                    Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
+                    SyncShape(bounds);
+                    Commit();
+                }
+                lastRadius=cfg.Radius;
+                ApplyModeAlpha();
+                return;
+            }
+            refreshPhase=false;
+            Check(Call<WithPtr>(root,10)(root,blur),"Restore primary blur");
+            Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Restore radius");
             if(stack!=Z){
                 // Reparent the backdrop before releasing every foreground resource.
                 Check(Call<Method>(viewport,18)(viewport),"Detach protected viewport");
@@ -1051,9 +1497,25 @@ class Glass : TrayForm {
             ApplyModeAlpha();
             return;
         }
-        if(stack==Z){
-            BuildForeground();
-            UpdateImage(last);
+        if(useHostBackdrop){
+            ShutdownHostBackdrop();
+            BeginDComp();
+            Place(root,-bounds.X,-bounds.Y);
+            UpdateImage(bounds);
+            SyncLayers();
+            baseSigma=cfg.Radius==0?0f:cfg.Radius+Math.Min(depth,6)*.04f;
+            Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Sigma");
+            Check(Call<WithFloat>(alternate,5)(alternate,baseSigma),"Refresh sigma");
+            SyncShape(bounds);
+            lastRadius=cfg.Radius;
+        }else{
+            refreshPhase=false;
+            Check(Call<WithPtr>(root,10)(root,blur),"Restore primary blur");
+            Check(Call<WithFloat>(blur,5)(blur,baseSigma),"Restore radius");
+            if(stack==Z){
+                BuildForeground();
+                UpdateImage(bounds);
+            }
         }
         if(!calibrated){
             if(!Apply(255))throw new Exception("无法读取原始底色");

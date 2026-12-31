@@ -762,7 +762,7 @@ internal static class GlassAutoTests {
         var c=Fixture("C",rect,Color.White);
         foreach(var f in new[]{bg,a,b}){f.Show();KeepAtFront(f.Handle);}
         PublishHandles(ready,bg.Handle.ToInt64()+"|"+a.Handle.ToInt64()+"|"+b.Handle.ToInt64()+"|"+c.Handle.ToInt64());
-        var timeout=new System.Windows.Forms.Timer{Interval=14000};
+        var timeout=new System.Windows.Forms.Timer{Interval=20000};
         timeout.Tick+=(s,e)=>bg.Close();timeout.Start();Application.Run(bg);
     }
     static Color Mix(Color front,Color back,int alpha){
@@ -778,7 +778,8 @@ internal static class GlassAutoTests {
                 var wait=Stopwatch.StartNew();while(!File.Exists(path)&&wait.ElapsedMilliseconds<3500)Pump(15);
                 var handles=Array.ConvertAll(File.ReadAllText(path).Split('|'),x=>(IntPtr)long.Parse(x));
                 bg=handles[0];Pump(140);
-                Action advance=()=>{foreach(var worker in scene)if(!worker.Tick())throw new Exception("Lost stack");};
+                long slowest=0;
+                Action advance=()=>{var watch=Stopwatch.StartNew();foreach(var worker in scene)if(!worker.Tick())throw new Exception("Lost stack");slowest=Math.Max(slowest,watch.ElapsedMilliseconds);};
                 Color expected=Color.FromArgb(25,55,225);
                 for(int i=1;i<=3;i++){
                     var h=handles[i];if(i==3){
@@ -793,11 +794,37 @@ internal static class GlassAutoTests {
                     advance();Pump(175);advance();Pump(85);
                     var point=ClientPoint(h,205,105);
                     Color actual=Pixel(point);
-                    Assert(top.TestIndependent(handles,i)&&IsFixtureAt(point,h,top.Handle)&&Dist(actual,expected)<24,
-                        i+" layers, raw source order and color expected="+expected+" actual="+actual);
+                    Assert(top.TestHostBackdrop&&top.TestIndependent(handles,i)&&IsFixtureAt(point,h,top.Handle)&&Dist(actual,expected)<24,
+                        i+" layers, HostBackdrop order and color expected="+expected+" actual="+actual);
                     PostMessage(bg,0x8010,(IntPtr)1,Z);Pump(110);advance();Pump(80);
                     Assert(Dist(Pixel(point),actual)>28,"live bottom pattern reaches layer "+i);
                     CheckLayeredSprite(top,h,false,advance);
+                    Console.WriteLine("Longest stack tick ("+i+" layers): "+slowest+" ms");slowest=0;
+                    if(i==2){
+                        var stripePt=ClientPoint(h,205,105);
+                        int prevAlpha=cfg.Alpha;
+                        cfg.Alpha=100;cfg.Radius=0;top.SetBackdrop(100);advance();Pump(100);
+                        int sharp=MaxStep(stripePt,20);
+                        cfg.Radius=5;advance();Pump(100);
+                        int blurred=MaxStep(stripePt,20);
+                        Assert(sharp>200&&blurred<sharp/2,"HostBackdrop radius 0 vs 5: sharp="+sharp+" blurred="+blurred);
+                        R frame;GetWindowRect(top.Handle,out frame);
+                        Point tip=new Point(frame.l+1,frame.t+1);
+                        PostMessage(h,0x8011,(IntPtr)1,Z);Pump(380);advance();Pump(100);
+                        Color sqTip=Pixel(tip);
+                        PostMessage(h,0x8011,(IntPtr)2,Z);Pump(380);advance();Pump(100);
+                        Color rdTip=Pixel(tip);
+                        Assert(Dist(sqTip,rdTip)>40,"HostBackdrop corner clip changes: "+sqTip+" to "+rdTip);
+                        PostMessage(h,0x8011,Z,Z);Pump(100);
+                        cfg.Alpha=prevAlpha;top.SetBackdrop(prevAlpha);
+                        IntPtr sameHwnd=top.Handle;
+                        cfg.Protect=true;top.RefreshProtection();Pump(100);
+                        bool enteredProtect=top.Handle==sameHwnd&&!top.TestHostBackdrop&&top.TestHasCopy;
+                        cfg.Protect=false;top.RefreshProtection();Pump(100);
+                        bool backToHb=top.Handle==sameHwnd&&top.TestHostBackdrop&&!top.TestHasCopy;
+                        Assert(enteredProtect&&backToHb,"HostBackdrop <-> DComp toggle on same HWND");
+                        advance();Pump(100);
+                    }
                     PostMessage(bg,0x8010,Z,Z);Pump(95);
                 }
             }finally{
