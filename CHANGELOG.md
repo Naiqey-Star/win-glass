@@ -4,6 +4,14 @@
 
 ---
 
+## v2.0.21 — Windows 11 全架构适配（x64 + ARM64） / Windows 11 x64 & ARM64 support
+
+- 新增 Windows 11 **ARM64** 原生便携版构建（面向 Snapdragon X / Surface ARM / Apple Silicon Windows 11 ARM 虚拟机等设备，直接运行于 Windows 11 22H2+ 内置的 `.NET Framework 4.8.1` ARM64 CLR），与 **x64**（`.NET Framework 4.8`）共同覆盖 Windows 11 官方支持的全部 CPU 架构（Windows 11 已不再支持 32 位 x86）。
+- 跨架构 ABI 加固：`HostBackdrop` 传递 `Vec2` 的方法改用 `[ComImport]` 接口（`IVisualCom` / `IRoundedRectCom`），由 CLR 处理 ARM64 AAPCS64 HFA 浮点寄存器约定；`DWM_THUMBNAIL_PROPERTIES` 修正为 `Pack=1`（精确 45 字节，与 Windows SDK `dwmapi.h` 一致）；全部原始 COM / Win32 回调委托显式标注 `[UnmanagedFunctionPointer(CallingConvention.StdCall)]`；`WParam` 转换改为 64 位安全的 `unchecked((int)m.WParam.ToInt64())`。
+- 新增嵌入清单 `v2/WinGlass.manifest`（声明 Windows 10/11 兼容、`asInvoker`、`PerMonitorV2` 及 `<supportedArchitectures>amd64 arm64</supportedArchitectures>`）；升级 `v2/build.ps1` 支持 `-Architecture all|x64|arm64`，自动发现 Roslyn `csc.exe` 并校验输出文件的 PE `Machine` / `Magic` 头。
+- 验证结果：Windows 11 x64 专项测试全部通过——`--pure` 35/35（含 45 字节 `Thumb` 与 64 位进程检查）、`--stack-flicker` 9/9（含 `Protect` 切换非空像素校验）、`--flicker` 8/8（144/144 无异常）。ARM64 二进制已在本机 x64 环境交叉编译并通过 PE/CLR 头校验（`Machine=0xAA64`、`PE32+`、`ILONLY`），尚未在 ARM64 实体设备上运行验证。
+- Added native Windows 11 **ARM64** portable build alongside **x64**, covering both CPU architectures officially supported by Windows 11 (Microsoft dropped 32-bit x86 with Windows 11). Hardened cross-arch ABI (`[ComImport]` `IVisualCom`/`IRoundedRectCom` for ARM64 HFA `Vec2`, `Pack=1` 45-byte `DWM_THUMBNAIL_PROPERTIES`, explicit `StdCall` delegate attributes, 64-bit-safe `WParam` casts), added `v2/WinGlass.manifest` (`amd64 arm64`, `PerMonitorV2`), and updated `v2/build.ps1` (`-Architecture all|x64|arm64` with PE header checks). Focused x64 tests passed (`--pure` 35/35, `--stack-flicker` 9/9, `--flicker` 8/8). The ARM64 executable was cross-compiled and PE/CLR-header verified on x64 hardware and has not yet been executed on a physical ARM64 device.
+
 ## v2.0.20 — 原生 HostBackdrop 背景模糊 / Native HostBackdrop blur
 
 - 普通模式改用 Windows 11 原生 `Windows.UI.Composition` `HostBackdropBrush` 与 `GaussianBlurEffect`（配合 `DWMWA_USE_HOSTBACKDROPBRUSH` 与原生圆角几何裁切），不再通过未公开 `#147` 共享缩略图接口手动克隆下层窗口，保留多层真实透视与 Wallpaper Engine 动态壁纸支持；若系统关闭透明效果或初始化失败则自动回退到原有 DComp 路径，实验性前景保护仍可在同一窗口上双向切换。

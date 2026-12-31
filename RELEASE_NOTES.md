@@ -1,3 +1,25 @@
+# WinGlass v2.0.21 — Windows 11 全架构适配（x64 + ARM64） / Windows 11 x64 & ARM64 support
+
+- Windows 11 x64（Intel / AMD 64 位）：[下载 / Download WinGlass-v2.0.21-x64.exe](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.21/WinGlass-v2.0.21-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.21/WinGlass-v2.0.21-x64.exe.sha256)
+- Windows 11 ARM64（Snapdragon X / Surface ARM / ARM 虚拟机）：[下载 / Download WinGlass-v2.0.21-arm64.exe](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.21/WinGlass-v2.0.21-arm64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.21/WinGlass-v2.0.21-arm64.exe.sha256)
+
+Windows 11 官方仅支持 **x64** 和 **ARM64** 两种架构（已不再支持 32 位 x86），本次同步提供两个原生便携版。
+
+- **ARM64 原生适配**：使用 Roslyn `csc.exe` 交叉编译生成原生 PE32+ ARM64 程序（`Machine=0xAA64`、`ILONLY`），直接运行于 Windows 11 22H2+ 内置的 `.NET Framework 4.8.1` ARM64 CLR。
+- **跨架构 ABI 加固**：`HostBackdrop` 涉及 `Vec2` 参数的接口改用 `[ComImport]`（`IVisualCom` / `IRoundedRectCom`），确保 ARM64 AAPCS64 HFA 浮点寄存器调用正确；`DWM_THUMBNAIL_PROPERTIES` 修正为 `Pack=1`（精确 45 字节，匹配 Windows SDK `dwmapi.h`）；所有原始 COM/Win32 委托显式标注 `StdCall`；`WParam` 转换改为 `unchecked((int)m.WParam.ToInt64())`。
+- **清单与构建脚本**：新增 `v2/WinGlass.manifest`（Windows 10/11 兼容、`asInvoker`、`PerMonitorV2`、`<supportedArchitectures>amd64 arm64</supportedArchitectures>`）；升级 `v2/build.ps1` 支持 `-Architecture all|x64|arm64` 并自动校验 PE 头。
+- **验证说明**：x64 专项测试全部通过（`--pure` 35/35、`--stack-flicker` 9/9、`--flicker` 8/8，144/144 无异常）。ARM64 版本已在本机 x64 环境交叉编译并通过 PE / CLR 头校验，尚未在实体 ARM64 设备上运行测试。
+
+- Native portable builds for both architectures officially supported by Windows 11: **x64** (`.NET Framework 4.8`) and **ARM64** (`.NET Framework 4.8.1`, built into Windows 11 22H2+). Microsoft dropped 32-bit x86 starting with Windows 11.
+- Cross-arch ABI hardening: `[ComImport]` `IVisualCom`/`IRoundedRectCom` for ARM64 AAPCS64 HFA `Vec2` marshaling, `Pack=1` 45-byte `DWM_THUMBNAIL_PROPERTIES`, explicit `StdCall` delegate attributes, 64-bit-safe `WParam` casts, embedded `v2/WinGlass.manifest`, and upgraded `v2/build.ps1` with PE header verification.
+- Focused x64 tests passed (`--pure` 35/35, `--stack-flicker` 9/9, `--flicker` 8/8). The ARM64 build was cross-compiled and PE/CLR-header verified on x64 hardware and has not yet been executed on a physical ARM64 device.
+
+升级前请从托盘完全退出旧版，再运行新版。原有外观设置会保留。
+
+Exit the previous version from the tray before launching the new executable. Existing appearance settings are preserved.
+
+---
+
 # WinGlass v2.0.20 — 原生 HostBackdrop 背景模糊 / Native HostBackdrop blur
 
 Windows 11 x64 · [下载 / Download WinGlass v2.0.20](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.20/WinGlass-v2.0.20-x64.exe) · [SHA-256](https://github.com/Naiqey-Star/win-glass/releases/download/v2.0.20/WinGlass-v2.0.20-x64.exe.sha256)

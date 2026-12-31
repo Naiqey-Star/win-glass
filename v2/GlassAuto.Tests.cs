@@ -105,6 +105,8 @@ internal static class GlassAutoTests {
         Assert(!defaults.Protect&&defaults.Radius==5&&defaults.Alpha==25&&defaults.Mode==0,"compact appearance defaults");
         foreach(var assembly in typeof(Glass).Assembly.GetReferencedAssemblies())
             Assert(!assembly.Name.StartsWith("UIAutomation"),"independent of UI Automation: "+assembly.Name);
+        Assert(Glass.TestThumbSize==45,"DWM_THUMBNAIL_PROPERTIES packed size 45 bytes");
+        Assert(IntPtr.Size==8,"64-bit Windows 11 process");
         Assert(InvokeAlpha(0)==255,"native alpha at 0%");Assert(InvokeAlpha(45)==141,"native alpha at 45%");
         Assert(InvokeAlpha(100)==2&&InvokeAlpha(110)==2&&InvokeAlpha(-10)==255,"minimum visible hit-test alpha at 100%");
     }
@@ -819,7 +821,8 @@ internal static class GlassAutoTests {
                         cfg.Alpha=prevAlpha;top.SetBackdrop(prevAlpha);
                         IntPtr sameHwnd=top.Handle;
                         cfg.Protect=true;top.RefreshProtection();Pump(100);
-                        bool enteredProtect=top.Handle==sameHwnd&&!top.TestHostBackdrop&&top.TestHasCopy;
+                        Color protectPx=Pixel(point);
+                        bool enteredProtect=top.Handle==sameHwnd&&!top.TestHostBackdrop&&top.TestHasCopy&&Dist(protectPx,Color.Black)>20;
                         cfg.Protect=false;top.RefreshProtection();Pump(100);
                         bool backToHb=top.Handle==sameHwnd&&top.TestHostBackdrop&&!top.TestHasCopy;
                         Assert(enteredProtect&&backToHb,"HostBackdrop <-> DComp toggle on same HWND");

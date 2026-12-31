@@ -1,4 +1,4 @@
-// WinGlass Auto 11 | Windows 11 x64 | .NET Framework 4.8
+// WinGlass Auto 11 | Windows 11 x64 / ARM64 | .NET Framework 4.8 / 4.8.1
 // Event-driven window discovery with bounded polling and short readiness retry.
 // Restore Flow's independent live backdrop + foreground matte composition.
 // Owns and restores only targeted opacity; keeps failed restorations pending.
@@ -19,14 +19,14 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(Release.Version + ".0")]
 [assembly: System.Reflection.AssemblyFileVersion(Release.Version + ".0")]
 
-static class Release { internal const string Version="2.0.20"; }
+static class Release { internal const string Version="2.0.21"; }
 
 // Native Windows 11 Windows.UI.Composition HostBackdropBrush engine.
 // Used for ordinary backdrop mode (!cfg.Protect) to avoid undocumented #147
 // thumbnail cloning and legacy DComp Gaussian filter dirty-rect flicker.
 static class HostBackdrop {
     [StructLayout(LayoutKind.Sequential)] struct DQOpts { public int size,threadType,aptType; }
-    [StructLayout(LayoutKind.Sequential)] struct Vec2 { public float x,y; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Vec2 { public float x,y; }
 
     [DllImport("CoreMessaging.dll")] static extern int CreateDispatcherQueueController(DQOpts opts,out IntPtr ctrl);
     [DllImport("combase.dll",CharSet=CharSet.Unicode)] static extern int WindowsCreateString(string s,int len,out IntPtr hs);
@@ -55,17 +55,48 @@ static class HostBackdrop {
     static readonly Guid IidGraphicsEffect=new Guid("cb51c0ce-8fe6-4636-b202-861faa07d8f3");
     static readonly Guid IidGraphicsEffectSource=new Guid("2d8f9ddc-4339-4eb9-9216-f9deb75658a2");
 
-    delegate int Method0(IntPtr self);
-    delegate int OutPtr(IntPtr self,out IntPtr p);
-    delegate int InPtr(IntPtr self,IntPtr p);
-    delegate int InBool(IntPtr self,[MarshalAs(UnmanagedType.I1)] bool v);
-    delegate int InPtrOutPtr(IntPtr self,IntPtr a,out IntPtr b);
-    delegate int CreateTargetDel(IntPtr self,IntPtr hwnd,int topmost,out IntPtr target);
-    delegate int PutVec2(IntPtr self,Vec2 v);
-    delegate int SetSrcParam(IntPtr self,IntPtr nameHstr,IntPtr brush);
-    delegate int CreateSingleDel(IntPtr self,float v,out IntPtr pv);
-    delegate int CreateUInt32Del(IntPtr self,uint v,out IntPtr pv);
-    delegate int GetInt(IntPtr self,out int v);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Method0(IntPtr self);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int OutPtr(IntPtr self,out IntPtr p);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int InPtr(IntPtr self,IntPtr p);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int InBool(IntPtr self,[MarshalAs(UnmanagedType.I1)] bool v);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int InPtrOutPtr(IntPtr self,IntPtr a,out IntPtr b);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int CreateTargetDel(IntPtr self,IntPtr hwnd,int topmost,out IntPtr target);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int SetSrcParam(IntPtr self,IntPtr nameHstr,IntPtr brush);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int CreateSingleDel(IntPtr self,float v,out IntPtr pv);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int CreateUInt32Del(IntPtr self,uint v,out IntPtr pv);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetInt(IntPtr self,out int v);
+
+    // Use [ComImport] for WinRT methods passing/returning Vec2 so the CLR's
+    // COM marshaler handles both x64 and ARM64 AAPCS64 HFA float registers.
+    [ComImport,Guid("117e202d-a859-4c89-873b-c2aa566788e3"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IVisualCom {
+        [PreserveSig] int GetIids(out uint count,out IntPtr iids);
+        [PreserveSig] int GetRuntimeClassName(out IntPtr name);
+        [PreserveSig] int GetTrustLevel(out int level);
+        [PreserveSig] int _6(); [PreserveSig] int _7(); [PreserveSig] int _8(); [PreserveSig] int _9();
+        [PreserveSig] int _10(); [PreserveSig] int _11(); [PreserveSig] int _12(); [PreserveSig] int _13();
+        [PreserveSig] int _14();
+        [PreserveSig] int put_Clip(IntPtr clip);
+        [PreserveSig] int _16(); [PreserveSig] int _17(); [PreserveSig] int _18();
+        [PreserveSig] int put_IsVisible([MarshalAs(UnmanagedType.I1)] bool value);
+        [PreserveSig] int _20(); [PreserveSig] int _21(); [PreserveSig] int _22(); [PreserveSig] int _23();
+        [PreserveSig] int _24(); [PreserveSig] int _25(); [PreserveSig] int _26(); [PreserveSig] int _27();
+        [PreserveSig] int _28(); [PreserveSig] int _29(); [PreserveSig] int _30(); [PreserveSig] int _31();
+        [PreserveSig] int _32(); [PreserveSig] int _33(); [PreserveSig] int _34();
+        [PreserveSig] int get_Size(out Vec2 value);
+        [PreserveSig] int put_Size(Vec2 value);
+    }
+    [ComImport,Guid("8770c822-1d50-4b8b-b013-7c9a0e46935f"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IRoundedRectCom {
+        [PreserveSig] int GetIids(out uint count,out IntPtr iids);
+        [PreserveSig] int GetRuntimeClassName(out IntPtr name);
+        [PreserveSig] int GetTrustLevel(out int level);
+        [PreserveSig] int get_CornerRadius(out Vec2 value);
+        [PreserveSig] int put_CornerRadius(Vec2 value);
+        [PreserveSig] int _8(); [PreserveSig] int _9();
+        [PreserveSig] int get_Size(out Vec2 value);
+        [PreserveSig] int put_Size(Vec2 value);
+    }
 
     [ComImport,Guid("cb51c0ce-8fe6-4636-b202-861faa07d8f3"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IGraphicsEffect {
@@ -148,6 +179,10 @@ static class HostBackdrop {
     static void Rel(ref IntPtr p){
         IntPtr q=p;p=IntPtr.Zero;
         if(q!=IntPtr.Zero)try{Marshal.Release(q);}catch{}
+    }
+    internal static void ReleaseCom<T>(ref T rcw) where T:class{
+        T q=rcw;rcw=null;
+        if(q!=null)try{Marshal.ReleaseComObject(q);}catch{}
     }
     internal static void CloseAndRelease(ref IntPtr p){
         IntPtr q=p;p=IntPtr.Zero;
@@ -248,23 +283,32 @@ static class HostBackdrop {
         try{targetBase=QI(target,IidCompositionTarget);}
         catch{CloseAndRelease(ref target);throw;}
     }
-    internal static void CreateSprite(out IntPtr sprite,out IntPtr visual){
-        sprite=IntPtr.Zero;visual=IntPtr.Zero;
+    internal static void CreateSprite(out IntPtr sprite,out IntPtr visual,out IVisualCom visualCom){
+        sprite=IntPtr.Zero;visual=IntPtr.Zero;visualCom=null;
         Check(Vt<OutPtr>(icomp,22)(icomp,out sprite),"CreateSpriteVisual");
-        try{visual=QI(sprite,IidVisual);}
-        catch{CloseAndRelease(ref sprite);throw;}
+        try{
+            visual=QI(sprite,IidVisual);
+            visualCom=(IVisualCom)Marshal.GetTypedObjectForIUnknown(sprite,typeof(IVisualCom));
+        }catch{
+            ReleaseCom(ref visualCom);
+            Rel(ref visual);
+            CloseAndRelease(ref sprite);
+            throw;
+        }
     }
-    internal static void CreateRoundedClip(out IntPtr rounded,out IntPtr geomClip,IntPtr visual){
-        rounded=IntPtr.Zero;geomClip=IntPtr.Zero;
+    internal static void CreateRoundedClip(out IntPtr rounded,out IRoundedRectCom roundedCom,out IntPtr geomClip,IntPtr visual){
+        rounded=IntPtr.Zero;roundedCom=null;geomClip=IntPtr.Zero;
         IntPtr geom=IntPtr.Zero,clip=IntPtr.Zero;
         try{
             Check(Vt<OutPtr>(icomp5,20)(icomp5,out rounded),"CreateRoundedRectangleGeometry");
+            roundedCom=(IRoundedRectCom)Marshal.GetTypedObjectForIUnknown(rounded,typeof(IRoundedRectCom));
             geom=QI(rounded,IidCompositionGeometry);
             Check(Vt<InPtrOutPtr>(icomp6,7)(icomp6,geom,out geomClip),"CreateGeometricClip");
             clip=QI(geomClip,IidCompositionClip);
             Check(Vt<InPtr>(visual,15)(visual,clip),"put_Clip");
         }catch{
             CloseAndRelease(ref geomClip);
+            ReleaseCom(ref roundedCom);
             CloseAndRelease(ref rounded);
             throw;
         }finally{
@@ -290,21 +334,21 @@ static class HostBackdrop {
             throw;
         }
     }
-    internal static void SetVisualSize(IntPtr visual,float w,float h){
-        Check(Vt<PutVec2>(visual,36)(visual,new Vec2{x=w,y=h}),"put_Size");
+    internal static void SetVisualSize(IVisualCom visual,float w,float h){
+        Check(visual.put_Size(new Vec2{x=w,y=h}),"put_Size");
     }
-    internal static void ClearVisualClip(IntPtr visual){
-        Check(Vt<InPtr>(visual,15)(visual,IntPtr.Zero),"clear_Clip");
+    internal static void ClearVisualClip(IVisualCom visual){
+        Check(visual.put_Clip(IntPtr.Zero),"clear_Clip");
     }
-    internal static void SetVisualVisible(IntPtr visual,bool visible){
-        Check(Vt<InBool>(visual,19)(visual,visible),"put_IsVisible");
+    internal static void SetVisualVisible(IVisualCom visual,bool visible){
+        Check(visual.put_IsVisible(visible),"put_IsVisible");
     }
     internal static void SetSpriteBrush(IntPtr sprite,IntPtr brush){
         Check(Vt<InPtr>(sprite,7)(sprite,brush),"put_Brush");
     }
-    internal static void SetRoundedRect(IntPtr rounded,float w,float h,float r){
-        Check(Vt<PutVec2>(rounded,11)(rounded,new Vec2{x=w,y=h}),"RRSize");
-        Check(Vt<PutVec2>(rounded,7)(rounded,new Vec2{x=r,y=r}),"RRCorner");
+    internal static void SetRoundedRect(IRoundedRectCom rounded,float w,float h,float r){
+        Check(rounded.put_Size(new Vec2{x=w,y=h}),"RRSize");
+        Check(rounded.put_CornerRadius(new Vec2{x=r,y=r}),"RRCorner");
     }
     internal static void SetRoot(IntPtr targetBase,IntPtr visual){
         Check(Vt<InPtr>(targetBase,7)(targetBase,visual),"put_Root");
@@ -417,7 +461,7 @@ class Glass : TrayForm {
     readonly WindowGate gate;
     public Glass(Settings settings,WindowGate gate=null){cfg=settings;this.gate=gate;FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;}
 
-    // Win11 compositor interop, x64 only. Select the fill once, then DWM does the per-frame work.
+    // Win11 compositor interop (x64 / ARM64). Select the fill once, then DWM does the per-frame work.
     // The live stack has two parts: the blurred lower windows, then an aligned copy
     // of the selected window weighted by per-pixel contrast. Where the copy
     // is opaque, blending the actual window over it reproduces the same foreground.
@@ -428,16 +472,16 @@ class Glass : TrayForm {
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr h,out Rect r);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,System.Text.StringBuilder name,int size);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p,IntPtr after,string cls,string name);
-    [StructLayout(LayoutKind.Sequential)] struct Thumb{public int flags;public Rect dest,src;public byte alpha;public int visible,client;}
+    [StructLayout(LayoutKind.Sequential,Pack=1)] struct Thumb{public int flags;public Rect dest,src;public byte alpha;public int visible,client;}
     static string ClassOf(IntPtr w){var sb=new System.Text.StringBuilder(256);GetClassName(w,sb,256);return sb.ToString();}
     static void Check(int hr,string action){if(hr<0)throw new Exception(action+" "+hr.ToString("X8"));}
-    delegate int Method(IntPtr self);
-    delegate int WithPtr(IntPtr self,IntPtr p);
-    delegate int WithFloat(IntPtr self,float v);
-    delegate int WithInt(IntPtr self,int v);
-    delegate int Create(IntPtr self,out IntPtr ptr);
-    delegate int NewTarget(IntPtr self,IntPtr hwnd,int top,out IntPtr ptr);
-    delegate int Add(IntPtr self,IntPtr child,int above,IntPtr reference);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Method(IntPtr self);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int WithPtr(IntPtr self,IntPtr p);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int WithFloat(IntPtr self,float v);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int WithInt(IntPtr self,int v);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Create(IntPtr self,out IntPtr ptr);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int NewTarget(IntPtr self,IntPtr hwnd,int top,out IntPtr ptr);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Add(IntPtr self,IntPtr child,int above,IntPtr reference);
     static T Call<T>(IntPtr obj,int slot) where T:class{
         return (T)(object)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(obj),slot*IntPtr.Size),typeof(T));
     }
@@ -452,6 +496,8 @@ class Glass : TrayForm {
     IntPtr device,d3,output,root,blur,alternate,viewport,clip;
     bool useHostBackdrop,hbVisible;
     IntPtr hbTarget,hbTargetBase,hbSprite,hbVisual,hbRounded,hbGeomClip,hbBackdrop,hbBackdropBrush,hbEffectBrush,hbEffectAsBrush;
+    HostBackdrop.IVisualCom hbVisualCom;
+    HostBackdrop.IRoundedRectCom hbRoundedCom;
     int hbBrushRadius=-1;
     [DllImport("user32")] static extern bool IsZoomed(IntPtr h);
     [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr h);
@@ -501,7 +547,7 @@ class Glass : TrayForm {
         int radius=Corner(pref,Style(target,-16),custom||IsZoomed(target)||snapped,GetDpiForWindow(target));
         if(radius==corner&&b.Size==last.Size)return false;
         if(useHostBackdrop){
-            HostBackdrop.SetRoundedRect(hbRounded,b.Width,b.Height,radius);
+            HostBackdrop.SetRoundedRect(hbRoundedCom,b.Width,b.Height,radius);
             corner=radius;
             return true;
         }
@@ -555,9 +601,11 @@ class Glass : TrayForm {
     void ShutdownHostBackdrop(){
         if(hbTargetBase!=Z){try{HostBackdrop.SetRoot(hbTargetBase,Z);}catch{}}
         if(hbSprite!=Z){try{HostBackdrop.SetSpriteBrush(hbSprite,Z);}catch{}}
-        if(hbVisual!=Z){try{HostBackdrop.ClearVisualClip(hbVisual);}catch{}}
+        if(hbVisualCom!=null){try{HostBackdrop.ClearVisualClip(hbVisualCom);}catch{}}
         Drop(ref hbTargetBase);
         Drop(ref hbVisual);
+        HostBackdrop.ReleaseCom(ref hbVisualCom);
+        HostBackdrop.ReleaseCom(ref hbRoundedCom);
         Drop(ref hbBackdropBrush);
         Drop(ref hbEffectAsBrush);
         HostBackdrop.CloseAndRelease(ref hbTarget);
@@ -590,7 +638,7 @@ class Glass : TrayForm {
     }
     void UpdateHostBackdropBrush(int radius,bool visible){
         if(!visible){
-            if(hbVisible){HostBackdrop.SetVisualVisible(hbVisual,false);hbVisible=false;}
+            if(hbVisible){HostBackdrop.SetVisualVisible(hbVisualCom,false);hbVisible=false;}
             return;
         }
         if(hbBrushRadius!=radius||hbEffectBrush==Z){
@@ -616,15 +664,15 @@ class Glass : TrayForm {
             hbEffectAsBrush=nextAsBrush;
             hbBrushRadius=radius;
         }
-        if(!hbVisible){HostBackdrop.SetVisualVisible(hbVisual,true);hbVisible=true;}
+        if(!hbVisible){HostBackdrop.SetVisualVisible(hbVisualCom,true);hbVisible=true;}
     }
     void BeginHostBackdrop(Rectangle b){
         HostBackdrop.SetWindowFlag(Handle,true);
         HostBackdrop.CreateTarget(Handle,out hbTarget,out hbTargetBase);
-        HostBackdrop.CreateSprite(out hbSprite,out hbVisual);
-        HostBackdrop.CreateRoundedClip(out hbRounded,out hbGeomClip,hbVisual);
-        HostBackdrop.SetVisualSize(hbVisual,b.Width,b.Height);
-        HostBackdrop.SetRoundedRect(hbRounded,b.Width,b.Height,0);
+        HostBackdrop.CreateSprite(out hbSprite,out hbVisual,out hbVisualCom);
+        HostBackdrop.CreateRoundedClip(out hbRounded,out hbRoundedCom,out hbGeomClip,hbVisual);
+        HostBackdrop.SetVisualSize(hbVisualCom,b.Width,b.Height);
+        HostBackdrop.SetRoundedRect(hbRoundedCom,b.Width,b.Height,0);
         int radius=cfg.Radius;
         bool wantVisible=radius>0&&cfg.Alpha>0;
         hbVisible=true;
@@ -681,7 +729,7 @@ class Glass : TrayForm {
     [DllImport("user32")] static extern IntPtr SetWinEventHook(uint min,uint max,IntPtr mod,EventProc cb,uint pid,uint thread,uint flags);
     [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr h);
     [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
-    delegate void EventProc(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void EventProc(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time);
     // All glass workers and this out-of-context hook share the UI thread.
     // Listen once, including our own panel and lower glass windows. Only queue
     // a worker if the moving HWND is actually part of its scene.
@@ -925,7 +973,7 @@ class Glass : TrayForm {
                 long now=clock.ElapsedMilliseconds;
                 bool geometry=last!=Rectangle.Empty&&last!=b;
                 bool hbDirty=!shown||last.Size!=b.Size;
-                if(last.Size!=b.Size)HostBackdrop.SetVisualSize(hbVisual,b.Width,b.Height);
+                if(last.Size!=b.Size)HostBackdrop.SetVisualSize(hbVisualCom,b.Width,b.Height);
                 bool wantVisible=radius>0&&cfg.Alpha>0;
                 if(radius!=lastRadius||wantVisible!=hbVisible){
                     UpdateHostBackdropBrush(radius,wantVisible);
@@ -988,9 +1036,9 @@ class Glass : TrayForm {
     }
 
     IntPtr stack,face,faceId,container,source,composite;
-    delegate int SetMatrix(IntPtr self,[In]float[] m);
-    delegate int SetTable(IntPtr self,[In]float[] values,int count);
-    delegate int Input(IntPtr self,int index,IntPtr other,int flags);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int SetMatrix(IntPtr self,[In]float[] m);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int SetTable(IntPtr self,[In]float[] values,int count);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Input(IntPtr self,int index,IntPtr other,int flags);
     IntPtr edgeCurve,edgeMask,matte,clean,soft,shadow;
     IntPtr localBound,localBase,difference,localMatte;
     bool textured=false;int treatment=0;
@@ -1318,6 +1366,7 @@ class Glass : TrayForm {
     internal bool TestContains(IntPtr h){return layers.Exists(x=>x.hwnd==h);}
     internal bool TestInPlace(){return InPlace();}
     internal bool TestHostBackdrop{get{return useHostBackdrop;}}
+    internal static int TestThumbSize{get{return Marshal.SizeOf(typeof(Thumb));}}
     internal bool TestIndependent(IntPtr[] handles,int top){
         if(useHostBackdrop)return true;
         if(layers.Exists(x=>x.glass!=null))return false;
@@ -1530,7 +1579,7 @@ class Glass : TrayForm {
 
     // ---- Window eligibility, fullscreen detection ----
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,System.Text.StringBuilder name,int size);
-    delegate bool EnumProc(IntPtr h,IntPtr l);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate bool EnumProc(IntPtr h,IntPtr l);
     [DllImport("user32")] static extern bool EnumWindows(EnumProc cb,IntPtr l);
     [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
     [StructLayout(LayoutKind.Sequential)] struct MonitorInfo{public int cbSize;public Rect rcMonitor;public Rect rcWork;public uint dwFlags;}
@@ -1668,7 +1717,7 @@ sealed class WindowArrival : IDisposable {
     [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr w,IntPtr l);
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h,uint flag);
-    delegate void Callback(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void Callback(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time);
     readonly List<IntPtr> pending=new List<IntPtr>();
     readonly Callback proc;
     readonly IntPtr receiver;
@@ -1823,7 +1872,7 @@ sealed class ShortcutDialog : TrayForm {
     }
     bool CaptureKey(ref Message m){
         if(!recording||(m.Msg!=0x100&&m.Msg!=0x104))return false;
-        int k=m.WParam.ToInt32();
+        int k=unchecked((int)m.WParam.ToInt64());
         if(k==27){recording=false;Describe();return true;}
         if(!PauseKey.Valid(k)||k==0)return true;
         var held=ModifierKeys;
@@ -1848,7 +1897,7 @@ sealed class HostForm : TrayForm {
     internal void SetHandler(Action<int> value){handler=value;}
     protected override void WndProc(ref Message m){
         if(m.Msg==0x312){
-            if(!Editing&&Shortcut!=null&&Shortcut.ActiveId!=0&&m.WParam.ToInt32()==Shortcut.ActiveId&&handler!=null)handler(1);
+            if(!Editing&&Shortcut!=null&&Shortcut.ActiveId!=0&&unchecked((int)m.WParam.ToInt64())==Shortcut.ActiveId&&handler!=null)handler(1);
             return;
         }
         if(m.Msg==MsgToggle){if(handler!=null)handler(1);return;}

@@ -1,4 +1,4 @@
-# WinGlass v2.0.20 — live backdrop engine
+# WinGlass v2.0.21 — live backdrop engine
 
 Background transmission eases from 0% to the selected value over 300 ms on attachment. Moving the slider takes effect immediately. Glass overlays and settings use tool windows to stay out of Alt+Tab and the taskbar. Reopen settings from the tray. On solid backgrounds, high-contrast strokes now render separately from feathering and shadows to keep text and icons clear when blur or transparency changes.
 
@@ -6,8 +6,8 @@ Background transmission eases from 0% to the selected value over 300 ms on attac
 
 ## 下载与启动 / Getting started
 
-- Windows 11 x64 and .NET Framework 4.8. Win10, ARM64, and previous Windows builds are not validated for this engine.
-- Download the [v2.0.20 executable and matching SHA-256 checksum](../v2/releases/) or check the [releases page](https://github.com/Naiqey-Star/win-glass/releases). This is a portable executable, not the v1.x installer.
+- Windows 11 **x64** (`.NET Framework 4.8`) and **ARM64** (`.NET Framework 4.8.1`, built into Windows 11 22H2+). Windows 11 officially supports x64 and ARM64 only (32-bit x86 was dropped). Note: the ARM64 binary is cross-compiled and PE/CLR-header verified on x64 hardware and awaits physical ARM64 device confirmation. Win10 and earlier builds are not validated for this engine.
+- Download the [v2.0.21 executable (`x64` or `arm64`) and matching SHA-256 checksum](../v2/releases/) or check the [releases page](https://github.com/Naiqey-Star/win-glass/releases). This is a portable executable, not the v1.x installer.
 - Fully exit any previous WinGlass or GlassAuto version first. Run the new executable from a stable location as a normal user. It starts in the tray and registers its executable path for startup in the current user's Run key; removing or moving the file requires updating or removing that startup entry. No administrator access is needed for ordinary windows.
 - Use the tray menu to pause/resume, open the panel, or fully exit. The global shortcut defaults to F1. In the panel choose **更改快捷键** to record a combination or select one key with optional Ctrl, Alt, Shift and Win modifiers. Save to apply immediately, clear to disable, or restore F1. Windows may reserve certain shortcuts. If registration fails, your previous binding stays in place. A bare letter or number may interfere with typing.
 - Defaults are Auto, 5 px blur and 25% background transmission. Enable experimental text and icon protection to show tolerance, feathering and shadow controls. WinGlass saves changes under `HKCU\Software\WinGlass\Auto` in the `AppearanceV1` value. No image or cover detection runs.
@@ -15,7 +15,7 @@ Background transmission eases from 0% to the selected value over 300 ms on attac
 
 ### 中文简明说明
 
-1. 下载 [v2.0.20 便携版及 SHA-256 校验值](../v2/releases/)，或查看 [Releases](https://github.com/Naiqey-Star/win-glass/releases)。支持 Windows 11 x64、.NET Framework 4.8；不要当作 v1.x 的安装包使用。
+1. 下载 [v2.0.21 便携版（`x64` 或 `arm64`）及 SHA-256 校验值](../v2/releases/)，或查看 [Releases](https://github.com/Naiqey-Star/win-glass/releases)。支持 Windows 11 **x64**（`.NET Framework 4.8`）与 **ARM64**（Windows 11 22H2+ 内置 `.NET Framework 4.8.1`）；ARM64 版已在 x64 环境交叉编译并通过 PE/CLR 头校验，尚未在实体 ARM64 设备上实机验证。Windows 11 已不再支持 32 位 x86，不要当作 v1.x 的安装包使用。
 2. 先完全退出任何旧 WinGlass / GlassAuto，再将新版放在固定目录运行。它常驻托盘，并将当前路径注册为本用户的开机启动项；改变目录时需要更新该项，若不再使用，应在启动应用设置中关闭或删除对应启动项。
 3. 托盘菜单支持暂停、打开面板、完全退出。全局暂停与恢复默认为 F1。打开主面板，点击 **更改快捷键**，可录制组合键，或勾选 Ctrl、Alt、Shift、Win 并选择一个主键。点击保存后立即生效。清除和恢复 F1 也需要保存。系统保留或已被占用的组合无法注册时，原绑定保持不变。单独绑定字母或数字可能影响打字。
 4. 默认自动判断背景类型，模糊 5 px，背景透出 25%。勾选“保护文字和图标（实验性）”后才显示底色容差、边缘羽化和柔影强度。程序不识别图片或封面。设置自动保存在当前用户的 `HKCU\Software\WinGlass\Auto` 下，值名为 `AppearanceV1`。
@@ -56,13 +56,13 @@ Open PowerShell in the repository root:
 ```powershell
 .\v2\build.ps1
 .\v2\dist\WinGlass.Tests.exe --pure
-.\v2\dist\WinGlass.Tests.exe --latency
-.\v2\dist\WinGlass.Tests.exe
+.\v2\dist\WinGlass.Tests.exe --stack-flicker
+.\v2\dist\WinGlass.Tests.exe --flicker
 ```
 
-The build uses the 64-bit .NET Framework C# compiler and system WinForms and System.Drawing assemblies. Tests create only isolated Windows test fixture windows; no normal startup registration or global hotkey scan should be performed. The visual checks need a visible interactive desktop and can report an unverified result when screen pixels are occluded. See the release notes for the exact observed test results.
+`.\v2\build.ps1` automatically builds both `x64` and `arm64` (`-Architecture all|x64|arm64`) and validates PE headers (`0x8664` / `0xAA64`, `0x020B`) when Visual Studio Build Tools Roslyn `csc.exe` is installed; otherwise it falls back to the built-in 64-bit .NET Framework compiler for `x64`. Tests create only isolated Windows test fixture windows; no normal startup registration or global hotkey scan should be performed. The visual checks need a visible interactive desktop and can report an unverified result when screen pixels are occluded. See the release notes for the exact observed test results.
 
-构建使用系统 64 位 .NET Framework C# 编译器、WinForms 和 System.Drawing 程序集。测试使用独立窗口，不启动正常托盘程序或修改开机启动项。像素视觉测试需要可见桌面；若窗口遮挡，可能无法验证。具体测试结果见发行说明。
+`.\v2\build.ps1` 在检测到 Visual Studio Build Tools 的 Roslyn `csc.exe` 时会自动同时构建 `x64` 与 `arm64`（支持 `-Architecture all|x64|arm64`）并校验 PE 头（`0x8664` / `0xAA64`、`0x020B`）；否则回退使用系统 64 位 .NET Framework 编译器仅构建 `x64`。测试使用独立窗口，不启动正常托盘程序或修改开机启动项。像素视觉测试需要可见桌面；若窗口遮挡，可能无法验证。具体测试结果见发行说明。
 
 ## License / 许可
 
